@@ -72,6 +72,11 @@ def overview():
                 st.write("🟢 No cases waiting for review")
 
 
+def evidence_table():
+    run("CREATE TABLE IF NOT EXISTS review_evidence "
+        "(verification_id INTEGER PRIMARY KEY, photo BLOB, details TEXT)")
+
+
 # Screens 2 and 3
 def live_verification():
     header("Live Verification",
@@ -91,24 +96,37 @@ def live_verification():
             face = st.selectbox("Face match (checked by operator)",
                                 ["Uncertain", "Matched", "Not matched"])
             if st.form_submit_button("Verify entry", type="primary"):
-                person = find_person(college_id)
-                if not college_id:
-                    st.error("Enter a college ID.")
-                elif person and face == "Matched" and photo:
-                    person_type, person_id, name, department = person
-                    add_entry(person_type, person_id, name, "Face + ID match",
-                              "Verified", "Matched", "Matched")
-                    st.success(f"MATCH: {name}, {department}")
+                if not college_id or not photo:
+                    st.error("Take a photo and enter a college ID.")
                 else:
-                    reason = ("College ID mismatch" if not person else
-                              "Face match uncertain")
+                    person = find_person(college_id)
+                    passed = bool(person) and face == "Matched"
+                    if not person:
+                        reason = "College ID not registered"
+                    elif face == "Not matched":
+                        reason = "Face does not match"
+                    elif face == "Uncertain":
+                        reason = "Operator unsure about face"
+                    else:
+                        reason = ""
                     person_type, person_id, name = (
                         person[:3] if person else
                         ("Unknown", college_id, "Unknown case"))
-                    add_entry(person_type, person_id, name, "Manual review",
-                              "Pending", face,
+                    add_entry(person_type, person_id, name,
+                              "Face + ID match" if passed else "Manual review",
+                              "Verified" if passed else "Pending", face,
                               "Matched" if person else "Not found", reason)
-                    st.warning(f"Sent to manual review: {reason}")
+                    details = (f"ID typed: {college_id} | "
+                               f"Registered to: {name if person else 'nobody'} | "
+                               f"Face: {face}")
+                    evidence_table()
+                    run("INSERT OR REPLACE INTO review_evidence VALUES "
+                        "((SELECT MAX(verification_id) FROM verification_records),"
+                        "?,?)", (photo.getvalue(), details))
+                    if passed:
+                        st.success(f"MATCH: {name}, {person[3]}")
+                    else:
+                        st.warning(f"Sent to manual review: {reason}")
 
     with uniform_tab:
         st.warning("Supporting check only. Unclear results go to staff review.")
@@ -133,8 +151,8 @@ def live_verification():
                         "WHERE verification_id = ?", (result, verification_id))
                     if result != "Yes":
                         run("UPDATE verification_records SET review_status = "
-                            "'Pending', reason = 'Uniform check unclear' "
-                            "WHERE verification_id = ?", (verification_id,))
+                            "'Pending', reason = ? WHERE verification_id = ?",
+                            (f"Uniform check: {result}", verification_id))
                         run("UPDATE entry_records SET entry_status = 'Pending' "
                             "WHERE entry_id = ?", (entry_id,))
                     st.success("Uniform check saved.")
