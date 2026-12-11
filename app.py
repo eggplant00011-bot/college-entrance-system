@@ -44,6 +44,23 @@ if "page" not in st.session_state:
 def open_page(name):
     st.session_state.page = name
 
+# Login page: nothing below runs until the password is correct
+if not st.session_state.get("logged_in"):
+    left, middle, right = st.columns([1, 1.2, 1])
+    with middle.form("login_form"):
+        st.subheader("Admin login")
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        if st.form_submit_button("Log in", type="primary"):
+            if (username == "admin"
+                    and password == st.secrets["admin_password"]):
+                st.session_state.logged_in = True
+                st.rerun()
+            else:
+                st.error("Wrong username or password.")
+    st.stop()
+
+st.sidebar.button("Log out", on_click=st.session_state.clear)
 
 # Sidebar navigation
 st.sidebar.header("CAMPUS\n\nENTRY SYSTEM")
