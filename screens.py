@@ -218,6 +218,7 @@ def manual_review():
     if not cases:
         st.success("The review queue is empty.")
         return
+    evidence_table()
     left, right = st.columns(2)
     with left.container(border=True, height=460):
         st.subheader("Review queue")
@@ -230,20 +231,25 @@ def manual_review():
         st.write(f"Type: {person_type}")
         st.write(f"ID reference: {person_id}")
         st.write(f"Recorded: {when}")
+        saved = run("SELECT photo, details FROM review_evidence "
+                    "WHERE verification_id = ?", (verification_id,))
+        if saved:
+            st.image(saved[0][0], caption=saved[0][1])
+        elif person_id.startswith("VIS-"):
+            visit = run("SELECT name, purpose, person_to_meet FROM visitors "
+                        "WHERE visitor_id = ?", (int(person_id[4:]),))
+            if visit:
+                st.info("Visitor: {} | Purpose: {} | To meet: {}".format(*visit[0]))
+        else:
+            st.info("No photo was saved for this case.")
+        st.caption("Approve only after checking the person and their ID. "
+                   "Reject if you can't confirm who they are.")
         st.text_input("Reviewer name", key="reviewer")
         approve, reject = st.columns(2)
         approve.button("Approve", on_click=decide, use_container_width=True,
                        args=(verification_id, person_id, "Approved"))
         reject.button("Reject", on_click=decide, use_container_width=True,
                       args=(verification_id, person_id, "Rejected"))
-        st.caption("Decision and reviewer details are recorded.")
-
-
-def entry_log():
-    rows = run("SELECT entry_time, name, person_id, method, entry_status "
-               "FROM entry_records ORDER BY entry_time DESC")
-    return table(rows, ["Time", "Person / Visitor", "ID Reference",
-                        "Verification", "Decision"])
 
 
 # Screen 6
