@@ -251,6 +251,12 @@ def manual_review():
         reject.button("Reject", on_click=decide, use_container_width=True,
                       args=(verification_id, person_id, "Rejected"))
 
+def entry_log():
+    rows = run("SELECT entry_time, name, person_id, method, entry_status "
+               "FROM entry_records ORDER BY entry_time DESC")
+    return table(rows, ["Time", "Person / Visitor", "ID Reference",
+                        "Verification", "Decision"])
+  
 
 # Screen 6
 def entry_records():
