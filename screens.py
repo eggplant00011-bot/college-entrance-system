@@ -244,15 +244,11 @@ def entry_records():
         st.download_button("Export", data.to_csv(index=False),
                            "entry_log.csv", "text/csv", type="primary")
 
-
-def reports():
-    entry_records()
     data = entry_log()
     st.subheader("Summary of all records")
     left, right = st.columns(2)
     left.dataframe(data["Decision"].value_counts(), use_container_width=True)
     right.dataframe(data["Verification"].value_counts(), use_container_width=True)
-
 
 def settings():
     header("Settings", "Register people and manage sample data")
