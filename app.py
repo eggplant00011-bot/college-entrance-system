@@ -52,4 +52,20 @@ for name in PAGES:
         name, on_click=open_page, args=(name,), use_container_width=True,
         type="primary" if st.session_state.page == name else "secondary")
 
+# Smooth movement: each tab fades and slides in, menu buttons ease on hover
+number = list(PAGES).index(st.session_state.page)
+st.html(f"""
+<style>
+@keyframes page{number} {{
+    from {{opacity: 0; transform: translateY(12px);}}
+    to {{opacity: 1; transform: translateY(0);}}
+}}
+[data-testid="stMainBlockContainer"] {{animation: page{number} .4s ease-out;}}
+section[data-testid="stSidebar"] button {{
+    transition: background-color .25s ease, transform .2s ease;
+}}
+section[data-testid="stSidebar"] button:hover {{transform: translateX(4px);}}
+</style>
+""")
+
 PAGES[st.session_state.page]()
