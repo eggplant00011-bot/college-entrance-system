@@ -33,8 +33,7 @@ PAGES = {
     "Live Verification": screens.live_verification,
     "Visitors": screens.visitors,
     "Manual Review": screens.manual_review,
-    "Entry Records": screens.entry_records,
-    "Reports": screens.reports,
+    "Entry Records & Reports": screens.entry_records,
     "Settings": screens.settings,
 }
 
