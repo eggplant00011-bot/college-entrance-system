@@ -2,11 +2,22 @@
 import streamlit as st
 
 import screens
-from database import create_tables
+from database import create_tables, purge_old_captures
 
 # Configure the webpage
 st.set_page_config(page_title="AI College Entrance System", layout="wide")
+
 create_tables()
+
+
+# Delete snapshots older than the retention period (checked at most hourly)
+@st.cache_data(ttl=3600)
+def clean_old_snapshots():
+    return purge_old_captures()
+
+
+clean_old_snapshots()
+
 
 # Styling to match the blueprint
 st.markdown("""
