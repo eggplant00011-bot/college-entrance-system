@@ -6,5 +6,4 @@ streamlit-webrtc
 dlib-bin
 face_recognition_models
 setuptools<81
-streamlit>=1.40
-pandas
+
