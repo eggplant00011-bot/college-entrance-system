@@ -34,6 +34,47 @@ COLOURS = {"analysing": (0, 200, 255), "verified": (0, 170, 0),
            "far": (160, 160, 160)}
 
 
+FONT = cv2.FONT_HERSHEY_SIMPLEX
+PANEL_WIDTH = 340            # result panel beside the scene in saved pictures
+MIN_PICTURE_HEIGHT = 560
+TITLES = {"verified": "ACCEPTED", "uncertain": "UNCERTAIN",
+          "stranger": "UNKNOWN PERSON"}
+
+
+def build_evidence(frame, box, state, lines):
+    """The picture saved as proof. Left: what the camera saw, with the face
+    boxed. Right: the face crop that was analysed and the result."""
+    colour = COLOURS[state]
+    left, top, right, bottom = box
+    scene = frame.copy()
+    cv2.rectangle(scene, (left, top), (right, bottom), colour, 3)
+    margin = int(0.25 * (right - left))
+    crop = frame[max(top - margin, 0):bottom + margin,
+                 max(left - margin, 0):right + margin]
+    if scene.shape[1] > SNAPSHOT_WIDTH:               # keep files small
+        scale = SNAPSHOT_WIDTH / scene.shape[1]
+        scene = cv2.resize(scene, None, fx=scale, fy=scale)
+
+    height = max(scene.shape[0], MIN_PICTURE_HEIGHT)
+    picture = np.full((height, scene.shape[1] + PANEL_WIDTH, 3), 35, np.uint8)
+    picture[:scene.shape[0], :scene.shape[1]] = scene
+    x = scene.shape[1] + 10
+
+    cv2.rectangle(picture, (scene.shape[1], 0), (picture.shape[1], 46), colour, -1)
+    cv2.putText(picture, TITLES[state], (x, 32), FONT, 0.8, (255, 255, 255), 2)
+    y = 62
+    if crop.size:
+        side = PANEL_WIDTH - 20
+        k = min(side / crop.shape[1], side / crop.shape[0])
+        small = cv2.resize(crop, (int(crop.shape[1] * k), int(crop.shape[0] * k)))
+        picture[y:y + small.shape[0], x:x + small.shape[1]] = small
+        y += small.shape[0] + 30
+    for text in lines:
+        text = text.encode("ascii", "replace").decode()[:26]
+        cv2.putText(picture, text, (x, y), FONT, 0.55, (255, 255, 255), 1)
+        y += 26
+    return picture
+
 class Track:
     """One face followed across frames."""
     _counter = 0
@@ -164,10 +205,14 @@ class EntryAnalyser:
         self.last_logged[person] = now
         distance = min(r.distance for r in track.results
                        if r.status == "match" and r.person == person)
+        lines = [name, f"ID: {person_id} ({person_type})",
+                 f"Match distance: {distance:.2f}", "Matches enrolled face",
+                 time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))]
         database.add_entry(person_type, person_id, name,
                            "Auto face + ID record", "Verified",
                            face="Matched", id_status="Record found",
-                           photo=self._save_snapshot(track), distance=distance)
+                           photo=self._save_snapshot(track, lines),
+                           distance=distance)
 
     def _needs_review(self, track, now):
         track.done = True
@@ -191,7 +236,18 @@ class EntryAnalyser:
                 return                   # same stranger already sent
             self.recent_strangers.append((mean_encoding, now))
 
-        photo = self._save_snapshot(track)
+        when_text = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+        if uncertain:
+            lines = [f"Closest: {closest.person[2]}",
+                     f"Match distance: {closest.distance:.2f}",
+                     "Not sure - sent to staff", when_text]
+        elif closest:
+            lines = [f"Closest: {closest.person[2]}",
+                     f"Match distance: {closest.distance:.2f}",
+                     "Not an enrolled person", "Sent to staff", when_text]
+        else:
+            lines = ["No faces enrolled yet", "Sent to staff", when_text]
+        photo = self._save_snapshot(track, lines)
         stamp = time.strftime("%H%M%S", time.localtime(now))
         if uncertain:
             person_type, person_id, name = closest.person
@@ -210,17 +266,13 @@ class EntryAnalyser:
                 reason="Unknown person at entrance", photo=photo,
                 distance=closest.distance if closest else None)
 
-    def _save_snapshot(self, track):
+    def _save_snapshot(self, track, lines):
         os.makedirs(database.CAPTURE_DIR, exist_ok=True)
-        image = track.best_frame.copy()
-        left, top, right, bottom = track.best_box
-        cv2.rectangle(image, (left, top), (right, bottom), COLOURS[track.state], 3)
-        if image.shape[1] > SNAPSHOT_WIDTH:          # keep files small
-            scale = SNAPSHOT_WIDTH / image.shape[1]
-            image = cv2.resize(image, None, fx=scale, fy=scale)
+        picture = build_evidence(track.best_frame, track.best_box,
+                                 track.state, lines)
         name = f"{time.strftime('%Y%m%d_%H%M%S')}_{track.state}_{track.id}.jpg"
         path = os.path.join(database.CAPTURE_DIR, name)
-        cv2.imwrite(path, image, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        cv2.imwrite(path, picture, [cv2.IMWRITE_JPEG_QUALITY, 80])
         return path
 
 
