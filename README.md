@@ -1,2 +1,21 @@
-# college-entrance-system
-nlp project
+# AI-Based Intelligent College Entrance System (Group 06)
+
+Streamlit prototype with an automatic entrance camera.
+
+## Run
+    pip install -r requirements.txt
+    streamlit run app.py
+
+The camera needs `localhost` or HTTPS, and a browser camera permission.
+
+## How the automatic camera works
+1. **Settings > Face Enrolment**: add 3-5 clear photos per student/staff member.
+2. **Live Verification > Automatic Camera**: press START and keep the page open.
+3. Every face is tracked across frames:
+   - known person confirmed over several frames -> **Verified** entry logged automatically
+   - uncertain face -> snapshot saved, case sent to **Manual Review**
+   - stranger -> snapshot saved, case sent to **Manual Review**
+4. Staff approve or reject in **Manual Review**, where the snapshot is shown.
+
+Final entry decisions for uncertain people and strangers always stay with staff.
+Snapshots are stored in `captures/`; delete them according to your privacy policy.
