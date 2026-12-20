@@ -331,19 +331,20 @@ def entry_detail(entry_id):
                                       for _, v in fields]})
     with st.container(border=True):
         st.subheader("Entry details")
-        left, right = st.columns(2)
-        left.table(details.set_index("Field"))
-        with right:
-            if photo == "expired":
-                st.info(f"Snapshot deleted after {RETENTION_DAYS} days "
-                        "(retention policy). The log entry is kept.")
-            elif photo and os.path.exists(photo):
-                st.image(photo, caption="Snapshot from the entrance camera")
-            elif photo:
-                st.warning("The snapshot file is missing.")
-            else:
-                st.caption("No snapshot was stored for this entry "
-                           "(for example a manual or visitor entry).")
+        st.table(details.set_index("Field"))
+        if photo == "expired":
+            st.info(f"Picture deleted after {RETENTION_DAYS} days "
+                    "(retention policy). The log entry is kept.")
+        elif photo and os.path.exists(photo):
+            st.image(photo, caption="What the entrance camera saw and "
+                     "analysed. Left: the scene with the face boxed. Right: "
+                     "the face crop and the result. Hover and click the "
+                     "arrows to enlarge.")
+        elif photo:
+            st.warning("The picture file is missing.")
+        else:
+            st.caption("No camera picture was stored for this entry "
+                       "(for example a manual or visitor entry).")
 
 
 # Screen 6
@@ -355,9 +356,10 @@ def entry_records():
         first, second = st.columns([3, 2])
         search = first.text_input("Search name / ID / date")
         shown = second.multiselect("Show decisions", DECISIONS,
-                                   default=DECISIONS)
+                                   placeholder="All decisions")
         data = entry_log()
-        data = data[data["Decision"].isin(shown)]
+        if shown:                      # nothing selected = show everything
+            data = data[data["Decision"].isin(shown)]
         if search:
             matches = data.drop(columns="ID").astype(str).apply(
                 lambda column: column.str.contains(search, case=False, regex=False))
