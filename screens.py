@@ -9,9 +9,9 @@ import streamlit as st
 from streamlit_webrtc import WebRtcMode, webrtc_streamer
 
 from auto_camera import CameraProcessor
-from database import (add_entry, clear_faces, face_count, find_person,
-                      load_sample_data, now, remove_sample_data, run,
-                      save_face, today)
+from database import (RETENTION_DAYS, add_entry, clear_faces, face_count,
+                      find_person, load_sample_data, now, purge_old_captures,
+                      remove_sample_data, run, save_face, today)
 from face_engine import FaceEngine
 
 DEPARTMENTS = ["BCA", "BBA", "BCom", "BA", "BSc", "Other"]
@@ -291,11 +291,59 @@ def manual_review():
         st.caption("Decision and reviewer details are recorded.")
 
 
+DECISIONS = ["Verified", "Approved", "Rejected", "Pending"]
+
+
 def entry_log():
-    rows = run("SELECT entry_time, name, person_id, method, entry_status "
-               "FROM entry_records ORDER BY entry_time DESC")
-    return table(rows, ["Time", "Person / Visitor", "ID Reference",
-                        "Verification", "Decision"])
+    rows = run(
+        "SELECT e.entry_id, e.entry_time, e.name, e.person_id, e.method, "
+        "e.entry_status, CASE WHEN v.photo_path = 'expired' THEN 'Expired' "
+        "WHEN v.photo_path IS NOT NULL AND v.photo_path <> '' THEN 'Yes' "
+        "ELSE '-' END FROM entry_records e LEFT JOIN verification_records v "
+        "ON v.verification_id = e.verification_id ORDER BY e.entry_time DESC")
+    return table(rows, ["ID", "Time", "Person / Visitor", "ID Reference",
+                        "Verification", "Decision", "Snapshot"])
+
+
+def entry_detail(entry_id):
+    rows = run(
+        "SELECT e.entry_time, e.name, e.person_type, e.person_id, e.method, "
+        "e.entry_status, v.face_status, v.id_status, v.uniform_status, "
+        "v.reason, v.reviewer, v.photo_path, v.match_distance "
+        "FROM entry_records e LEFT JOIN verification_records v "
+        "ON v.verification_id = e.verification_id WHERE e.entry_id = ?",
+        (entry_id,))
+    if not rows:
+        st.info("Entry not found.")
+        return
+    (when, name, person_type, person_id, method, status, face, id_status,
+     uniform, reason, reviewer, photo, distance) = rows[0]
+    fields = [
+        ("Time", when), ("Name", name), ("Type", person_type),
+        ("ID reference", person_id), ("Method", method),
+        ("Decision", status), ("Face check", face), ("ID check", id_status),
+        ("Uniform check", uniform), ("Note", reason),
+        ("Match distance (lower = closer)",
+         f"{distance:.2f}" if distance is not None else None),
+        ("Reviewed by", reviewer)]
+    details = pd.DataFrame({"Field": [f for f, _ in fields],
+                            "Value": [str(v) if v not in (None, "") else "-"
+                                      for _, v in fields]})
+    with st.container(border=True):
+        st.subheader("Entry details")
+        left, right = st.columns(2)
+        left.table(details.set_index("Field"))
+        with right:
+            if photo == "expired":
+                st.info(f"Snapshot deleted after {RETENTION_DAYS} days "
+                        "(retention policy). The log entry is kept.")
+            elif photo and os.path.exists(photo):
+                st.image(photo, caption="Snapshot from the entrance camera")
+            elif photo:
+                st.warning("The snapshot file is missing.")
+            else:
+                st.caption("No snapshot was stored for this entry "
+                           "(for example a manual or visitor entry).")
 
 
 # Screen 6
@@ -304,15 +352,30 @@ def entry_records():
            "Searchable digital logs and administrative summaries")
     with st.container(border=True):
         st.subheader("Entry log")
+        first, second = st.columns([3, 2])
+        search = first.text_input("Search name / ID / date")
+        shown = second.multiselect("Show decisions", DECISIONS,
+                                   default=DECISIONS)
         data = entry_log()
-        search = st.text_input("Search name / ID / date")
+        data = data[data["Decision"].isin(shown)]
         if search:
-            matches = data.astype(str).apply(
+            matches = data.drop(columns="ID").astype(str).apply(
                 lambda column: column.str.contains(search, case=False, regex=False))
             data = data[matches.any(axis=1)]
-        st.dataframe(data, hide_index=True, use_container_width=True)
-        st.download_button("Export", data.to_csv(index=False),
+        data = data.reset_index(drop=True)
+        view = data.drop(columns="ID")
+        event = st.dataframe(view, hide_index=True, use_container_width=True,
+                             on_select="rerun", selection_mode="single-row")
+        st.caption(f"{len(data)} entries shown. Click a row to see its "
+                   f"details and snapshot. Snapshots are deleted "
+                   f"automatically after {RETENTION_DAYS} days; the log "
+                   "entry itself is kept.")
+        st.download_button("Export", view.to_csv(index=False),
                            "entry_log.csv", "text/csv", type="primary")
+
+    chosen = event.selection.rows
+    if chosen:
+        entry_detail(int(data.loc[chosen[0], "ID"]))
 
     data = entry_log()
     st.subheader("Summary of all records")
@@ -333,6 +396,8 @@ def settings():
                  ["Lecturer", "Professor", "Office Staff", "Other"])
     with face_tab:
         enrol_faces()
+    with privacy_tab:
+        privacy_settings()
     with data_tab:
         st.write("Fill the dashboard with the figures shown in the blueprint. "
                  "These rows are marked DEMO and can be removed.")
@@ -404,3 +469,15 @@ def enrol_faces():
     if remove.button("Remove this person's face data"):
         clear_faces(person_type, person_id)
         st.success("Face data removed.")
+
+def privacy_settings():
+    st.write(f"Entry snapshots (verified, uncertain and unknown people) are "
+             f"deleted automatically after {RETENTION_DAYS} days. The log "
+             "entries are kept and marked 'Expired'. Enrolled face data is "
+             "kept until you remove it in Face Enrolment.")
+    stored = run("SELECT COUNT(*) FROM verification_records "
+                 "WHERE photo_path NOT IN ('', 'expired')")[0][0]
+    st.metric("Snapshots currently stored", stored)
+    if st.button("Delete expired snapshots now"):
+        removed = purge_old_captures()
+        st.success(f"Removed {removed} expired snapshot(s).")
