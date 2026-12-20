@@ -355,8 +355,8 @@ def entry_records():
         st.subheader("Entry log")
         first, second = st.columns([3, 2])
         search = first.text_input("Search name / ID / date")
-        shown = second.multiselect("Show decisions", DECISIONS,
-                                   placeholder="All decisions")
+        shown = second.pills("Show decisions", DECISIONS,
+                             selection_mode="multi")
         data = entry_log()
         if shown:                      # nothing selected = show everything
             data = data[data["Decision"].isin(shown)]
