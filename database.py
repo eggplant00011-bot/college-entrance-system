@@ -3,9 +3,13 @@ import random
 import sqlite3
 from datetime import datetime
 
+import numpy as np
+
 # The database folder sits next to this file
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "database")
 DB_PATH = os.path.join(FOLDER, "college.db")
+# Snapshots of uncertain people and strangers are saved here
+CAPTURE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "captures")
 
 
 # Connect to the database
@@ -52,11 +56,15 @@ def create_tables():
     run("""CREATE TABLE IF NOT EXISTS entry_records (
         entry_id INTEGER PRIMARY KEY AUTOINCREMENT, person_type TEXT,
         person_id TEXT, entry_time TEXT, exit_time TEXT, entry_status TEXT)""")
+    run("""CREATE TABLE IF NOT EXISTS face_encodings (
+        face_id INTEGER PRIMARY KEY AUTOINCREMENT, person_type TEXT NOT NULL,
+        person_id TEXT NOT NULL, name TEXT, encoding BLOB NOT NULL,
+        created TEXT)""")
 
     # Extra columns needed by the blueprint screens
     extra = {
         "visitors": ["contact TEXT", "id_reference TEXT"],
-        "verification_records": ["reason TEXT", "reviewer TEXT"],
+        "verification_records": ["reason TEXT", "reviewer TEXT", "photo_path TEXT"],
         "entry_records": ["name TEXT", "method TEXT", "verification_id INTEGER"],
     }
     for table, columns in extra.items():
@@ -68,15 +76,16 @@ def create_tables():
 
 # Save one verification and its entry record together
 def add_entry(person_type, person_id, name, method, status,
-              face="-", id_status="-", reason="", when=None):
+              face="-", id_status="-", reason="", when=None, photo=""):
     when = when or now()
     connection = connect_db()
     with connection:
         cursor = connection.execute("""
             INSERT INTO verification_records (person_type, person_id,
             face_status, id_status, uniform_status, review_status,
-            verification_date, reason) VALUES (?,?,?,?,?,?,?,?)""",
-            (person_type, person_id, face, id_status, "-", status, when, reason))
+            verification_date, reason, photo_path) VALUES (?,?,?,?,?,?,?,?,?)""",
+            (person_type, person_id, face, id_status, "-", status, when,
+             reason, photo))
         connection.execute("""
             INSERT INTO entry_records (person_type, person_id, entry_time,
             entry_status, name, method, verification_id)
@@ -95,6 +104,32 @@ def find_person(college_id):
         if rows:
             return (person_type,) + rows[0]
     return None
+
+
+# Face data used by the automatic camera
+def save_face(person_type, person_id, name, encoding):
+    run("INSERT INTO face_encodings (person_type, person_id, name, encoding, "
+        "created) VALUES (?,?,?,?,?)",
+        (person_type, person_id, name,
+         np.asarray(encoding, dtype=np.float64).tobytes(), now()))
+
+
+def load_faces():
+    """Every enrolled encoding as (type, id, name, array)."""
+    rows = run("SELECT person_type, person_id, name, encoding "
+               "FROM face_encodings")
+    return [(t, i, n, np.frombuffer(blob, dtype=np.float64))
+            for t, i, n, blob in rows]
+
+
+def face_count(person_type, person_id):
+    return run("SELECT COUNT(*) FROM face_encodings WHERE person_type = ? "
+               "AND person_id = ?", (person_type, person_id))[0][0]
+
+
+def clear_faces(person_type, person_id):
+    run("DELETE FROM face_encodings WHERE person_type = ? AND person_id = ?",
+        (person_type, person_id))
 
 
 # Sample rows that reproduce the numbers shown in the blueprint
