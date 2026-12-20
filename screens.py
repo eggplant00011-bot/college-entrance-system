@@ -1,11 +1,18 @@
 import html
+import os
 from datetime import date
 
+import cv2
+import numpy as np
 import pandas as pd
 import streamlit as st
+from streamlit_webrtc import WebRtcMode, webrtc_streamer
 
-from database import (add_entry, find_person, load_sample_data, now,
-                      remove_sample_data, run, today)
+from auto_camera import CameraProcessor
+from database import (add_entry, clear_faces, face_count, find_person,
+                      load_sample_data, now, remove_sample_data, run,
+                      save_face, today)
+from face_engine import FaceEngine
 
 DEPARTMENTS = ["BCA", "BBA", "BCom", "BA", "BSc", "Other"]
 
@@ -72,20 +79,75 @@ def overview():
                 st.write("🟢 No cases waiting for review")
 
 
-def evidence_table():
-    run("CREATE TABLE IF NOT EXISTS review_evidence "
-        "(verification_id INTEGER PRIMARY KEY, photo BLOB, details TEXT)")
+@st.cache_resource
+def get_engine():
+    return FaceEngine()
+
+
+RTC_CONFIG = {"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]}
+
+
+@st.fragment(run_every=3)
+def auto_activity():
+    st.subheader("Live activity")
+    rows = run("SELECT e.entry_time, e.name, e.entry_status, "
+               "COALESCE(v.reason, '') FROM entry_records e "
+               "LEFT JOIN verification_records v "
+               "ON v.verification_id = e.verification_id "
+               "WHERE e.method LIKE 'Auto%' ORDER BY e.entry_id DESC LIMIT 10")
+    waiting = run("SELECT COUNT(*) FROM verification_records "
+                  "WHERE review_status = 'Pending'")[0][0]
+    if waiting:
+        st.warning(f"{waiting} case(s) waiting in Manual Review.")
+    if rows:
+        st.dataframe(table(rows, ["Time", "Person", "Status", "Note"]),
+                     hide_index=True, use_container_width=True)
+    else:
+        st.caption("No automatic detections yet.")
+
+
+def auto_camera_tab():
+    st.write("The camera is analysed continuously. Known students and staff "
+             "are logged automatically. Uncertain faces and strangers are "
+             "photographed and sent to Manual Review. Keep this page open "
+             "while the entrance is in use.")
+    strictness = st.slider(
+        "Match strictness (lower = stricter)", 0.35, 0.60, 0.50, 0.01,
+        help="A face closer than this to an enrolled person is a match. "
+             "Faces within 0.10 above it are 'uncertain' and go to staff.")
+    engine = get_engine()
+    camera = webrtc_streamer(
+        key="entrance-camera", mode=WebRtcMode.SENDRECV,
+        rtc_configuration=RTC_CONFIG, async_processing=True,
+        media_stream_constraints={"video": {"width": {"ideal": 1280},
+                                            "height": {"ideal": 720}},
+                                  "audio": False},
+        video_processor_factory=lambda: CameraProcessor(engine))
+    if camera.video_processor:
+        analyser = camera.video_processor.analyser
+        analyser.match_distance = strictness
+        analyser.uncertain_distance = strictness + 0.10
+        if analyser.enrolled == 0:
+            st.warning("No faces are enrolled yet, so every face will be "
+                       "treated as a stranger. Enrol people in Settings.")
+        if camera.video_processor.error:
+            st.error(f"Analysis problem: {camera.video_processor.error}")
+    auto_activity()
 
 
 # Screens 2 and 3
 def live_verification():
     header("Live Verification",
-           "Integrated face recognition and college ID verification")
-    st.info("Prototype: the recognition models are not connected yet. "
-            "The operator confirms the face and uniform checks.")
-    face_tab, uniform_tab = st.tabs(["Face + College ID", "Uniform Verification"])
+           "Automatic face recognition with college ID records")
+    auto_tab, face_tab, uniform_tab = st.tabs(
+        ["Automatic Camera", "Manual Fallback", "Uniform Verification"])
+
+    with auto_tab:
+        auto_camera_tab()
 
     with face_tab:
+        st.info("Fallback for when the automatic camera cannot be used: "
+                "the operator confirms the face match by eye.")
         left, right = st.columns(2)
         with left.container(border=True):
             st.subheader("Camera input")
@@ -96,39 +158,27 @@ def live_verification():
             face = st.selectbox("Face match (checked by operator)",
                                 ["Uncertain", "Matched", "Not matched"])
             if st.form_submit_button("Verify entry", type="primary"):
-                if not college_id or not photo:
-                    st.error("Take a photo and enter a college ID.")
+                person = find_person(college_id)
+                if not college_id:
+                    st.error("Enter a college ID.")
+                elif person and face == "Matched" and photo:
+                    person_type, person_id, name, department = person
+                    add_entry(person_type, person_id, name, "Face + ID match",
+                              "Verified", "Matched", "Matched")
+                    st.success(f"MATCH: {name}, {department}")
                 else:
-                    person = find_person(college_id)
-                    passed = bool(person) and face == "Matched"
-                    if not person:
-                        reason = "College ID not registered"
-                    elif face == "Not matched":
-                        reason = "Face does not match"
-                    elif face == "Uncertain":
-                        reason = "Operator unsure about face"
-                    else:
-                        reason = ""
+                    reason = ("College ID mismatch" if not person else
+                              "Face match uncertain")
                     person_type, person_id, name = (
                         person[:3] if person else
                         ("Unknown", college_id, "Unknown case"))
-                    add_entry(person_type, person_id, name,
-                              "Face + ID match" if passed else "Manual review",
-                              "Verified" if passed else "Pending", face,
+                    add_entry(person_type, person_id, name, "Manual review",
+                              "Pending", face,
                               "Matched" if person else "Not found", reason)
-                    details = (f"ID typed: {college_id} | "
-                               f"Registered to: {name if person else 'nobody'} | "
-                               f"Face: {face}")
-                    evidence_table()
-                    run("INSERT OR REPLACE INTO review_evidence VALUES "
-                        "((SELECT MAX(verification_id) FROM verification_records),"
-                        "?,?)", (photo.getvalue(), details))
-                    if passed:
-                        st.success(f"MATCH: {name}, {person[3]}")
-                    else:
-                        st.warning(f"Sent to manual review: {reason}")
+                    st.warning(f"Sent to manual review: {reason}")
 
     with uniform_tab:
+        st.info("The uniform check is still confirmed by the operator.")
         st.warning("Supporting check only. Unclear results go to staff review.")
         with st.form("uniform_form", clear_on_submit=True):
             college_id = st.text_input("College ID of a student verified today")
@@ -151,8 +201,8 @@ def live_verification():
                         "WHERE verification_id = ?", (result, verification_id))
                     if result != "Yes":
                         run("UPDATE verification_records SET review_status = "
-                            "'Pending', reason = ? WHERE verification_id = ?",
-                            (f"Uniform check: {result}", verification_id))
+                            "'Pending', reason = 'Uniform check unclear' "
+                            "WHERE verification_id = ?", (verification_id,))
                         run("UPDATE entry_records SET entry_status = 'Pending' "
                             "WHERE entry_id = ?", (entry_id,))
                     st.success("Uniform check saved.")
@@ -213,50 +263,40 @@ def manual_review():
     header("Manual Review",
            "Authorised staff review uncertain and unrecognised cases")
     cases = run("SELECT verification_id, person_id, person_type, reason, "
-                "verification_date FROM verification_records "
+                "verification_date, photo_path FROM verification_records "
                 "WHERE review_status = 'Pending' ORDER BY verification_id DESC")
     if not cases:
         st.success("The review queue is empty.")
         return
-    evidence_table()
     left, right = st.columns(2)
     with left.container(border=True, height=460):
         st.subheader("Review queue")
         chosen = st.radio("Open cases", cases, label_visibility="collapsed",
                           format_func=lambda c: f"Case #MR-{c[0]:03d}: {c[3]}")
-    verification_id, person_id, person_type, reason, when = chosen
+    verification_id, person_id, person_type, reason, when, photo = chosen
     with right.container(border=True):
         st.subheader("Case details")
         st.write(f"**MR-{verification_id:03d}** | :red[{reason}]")
         st.write(f"Type: {person_type}")
         st.write(f"ID reference: {person_id}")
         st.write(f"Recorded: {when}")
-        saved = run("SELECT photo, details FROM review_evidence "
-                    "WHERE verification_id = ?", (verification_id,))
-        if saved:
-            st.image(saved[0][0], caption=saved[0][1])
-        elif person_id.startswith("VIS-"):
-            visit = run("SELECT name, purpose, person_to_meet FROM visitors "
-                        "WHERE visitor_id = ?", (int(person_id[4:]),))
-            if visit:
-                st.info("Visitor: {} | Purpose: {} | To meet: {}".format(*visit[0]))
-        else:
-            st.info("No photo was saved for this case.")
-        st.caption("Approve only after checking the person and their ID. "
-                   "Reject if you can't confirm who they are.")
+        if photo and os.path.exists(photo):
+            st.image(photo, caption="Snapshot from the entrance camera")
         st.text_input("Reviewer name", key="reviewer")
         approve, reject = st.columns(2)
         approve.button("Approve", on_click=decide, use_container_width=True,
                        args=(verification_id, person_id, "Approved"))
         reject.button("Reject", on_click=decide, use_container_width=True,
                       args=(verification_id, person_id, "Rejected"))
+        st.caption("Decision and reviewer details are recorded.")
+
 
 def entry_log():
     rows = run("SELECT entry_time, name, person_id, method, entry_status "
                "FROM entry_records ORDER BY entry_time DESC")
     return table(rows, ["Time", "Person / Visitor", "ID Reference",
                         "Verification", "Decision"])
-  
+
 
 # Screen 6
 def entry_records():
@@ -282,14 +322,17 @@ def entry_records():
 
 def settings():
     header("Settings", "Register people and manage sample data")
-    student_tab, staff_tab, data_tab = st.tabs(
-        ["Student Registration", "Staff Registration", "Sample Data"])
+    student_tab, staff_tab, face_tab, data_tab = st.tabs(
+        ["Student Registration", "Staff Registration", "Face Enrolment",
+         "Sample Data"])
     with student_tab:
         register("students", "student_id", "Student ID", "year", "Year",
                  ["1st Year", "2nd Year", "3rd Year"])
     with staff_tab:
         register("staff", "staff_id", "Staff ID", "designation", "Designation",
                  ["Lecturer", "Professor", "Office Staff", "Other"])
+    with face_tab:
+        enrol_faces()
     with data_tab:
         st.write("Fill the dashboard with the figures shown in the blueprint. "
                  "These rows are marked DEMO and can be removed.")
@@ -321,3 +364,43 @@ def register(table_name, key, key_label, extra, extra_label, options):
                     st.success("Registered successfully!")
                 except Exception as error:
                     st.error(f"Could not register: {error}")
+
+
+def enrol_faces():
+    people = run("SELECT 'Student', student_id, name, college_id FROM students "
+                 "UNION ALL SELECT 'Staff', staff_id, name, college_id "
+                 "FROM staff ORDER BY 3")
+    if not people:
+        st.info("Register a student or staff member first, then enrol "
+                "their face here.")
+        return
+    person_type, person_id, name, college_id = st.selectbox(
+        "Person", people, format_func=lambda p: f"{p[2]} ({p[0]}, {p[3]})")
+    st.caption(f"Face photos saved for this person: "
+               f"{face_count(person_type, person_id)}")
+    st.write("Use 3 to 5 clear, front-facing photos in good light, with "
+             "slightly different angles. Each photo must show one face only.")
+    uploaded = st.file_uploader("Upload photos", type=["jpg", "jpeg", "png"],
+                                accept_multiple_files=True)
+    shot = st.camera_input("Or take a photo now")
+    save, remove = st.columns(2)
+    if save.button("Save face data", type="primary"):
+        files = list(uploaded) + ([shot] if shot else [])
+        if not files:
+            st.error("Add at least one photo.")
+        saved = 0
+        for file in files:
+            image = cv2.imdecode(np.frombuffer(file.getvalue(), np.uint8),
+                                 cv2.IMREAD_COLOR)
+            faces = get_engine().analyse(image) if image is not None else []
+            if len(faces) != 1:
+                st.warning(f"{file.name}: found {len(faces)} faces, skipped. "
+                           "Each photo needs exactly one clear face.")
+            else:
+                save_face(person_type, person_id, name, faces[0].encoding)
+                saved += 1
+        if saved:
+            st.success(f"Saved {saved} face photo(s) for {name}.")
+    if remove.button("Remove this person's face data"):
+        clear_faces(person_type, person_id)
+        st.success("Face data removed.")
