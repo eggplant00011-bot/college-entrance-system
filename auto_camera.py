@@ -199,14 +199,16 @@ class EntryAnalyser:
                 person_type, person_id, name, "Auto camera (review)",
                 "Pending", face="Uncertain", id_status="Not confirmed",
                 reason=f"Face match uncertain (closest: {name}, "
-                       f"distance {closest.distance:.2f})", photo=photo)
+                       f"distance {closest.distance:.2f})", photo=photo,
+                distance=closest.distance)
         else:
             database.add_entry(
                 "Unknown", f"CAM-{time.strftime('%Y%m%d', time.localtime(now))}-"
                            f"{stamp}-{track.id}",
                 "Unknown person", "Auto camera (review)", "Pending",
                 face="Not matched", id_status="Not found",
-                reason="Unknown person at entrance", photo=photo)
+                reason="Unknown person at entrance", photo=photo,
+                distance=closest.distance if closest else None)
 
     def _save_snapshot(self, track):
         os.makedirs(database.CAPTURE_DIR, exist_ok=True)
