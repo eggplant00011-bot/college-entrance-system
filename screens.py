@@ -385,9 +385,9 @@ def entry_records():
 
 def settings():
     header("Settings", "Register people and manage sample data")
-    student_tab, staff_tab, face_tab, data_tab = st.tabs(
+    student_tab, staff_tab, face_tab, privacy_tab, data_tab = st.tabs(
         ["Student Registration", "Staff Registration", "Face Enrolment",
-         "Sample Data"])
+         "Privacy", "Sample Data"])
     with student_tab:
         register("students", "student_id", "Student ID", "year", "Year",
                  ["1st Year", "2nd Year", "3rd Year"])
