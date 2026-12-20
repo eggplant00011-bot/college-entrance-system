@@ -1,0 +1,92 @@
+"""Face detection, encoding and matching (dlib).
+
+Everything that touches the AI models lives here so the rest of the app
+only deals with plain results. Distances are dlib face-descriptor
+distances: lower means more similar. The usual rule of thumb is that
+0.6 or less is the same person; we use a stricter limit for entry.
+"""
+import threading
+from collections import namedtuple
+
+import cv2
+import dlib
+import face_recognition_models as models
+import numpy as np
+
+# Defaults, adjustable from the Live Verification screen
+MATCH_DISTANCE = 0.50       # at or below this: confident match
+UNCERTAIN_DISTANCE = 0.60   # between the two limits: uncertain
+MIN_MARGIN = 0.04           # best person must beat the runner-up by this much
+DETECT_WIDTH = 640          # frames are shrunk to this width for speed
+MIN_FACE_PIXELS = 70        # smaller faces are "too far" to judge
+
+Face = namedtuple("Face", "box encoding")            # box = (left, top, right, bottom)
+Result = namedtuple("Result", "status person distance")
+# status: "match" | "uncertain" | "unknown"
+# person: (person_type, person_id, name) of the closest enrolled person, or None
+
+
+class FaceEngine:
+    """Wraps the dlib models. One shared instance is safe across threads."""
+
+    def __init__(self):
+        self._detector = dlib.get_frontal_face_detector()
+        self._shapes = dlib.shape_predictor(
+            models.pose_predictor_five_point_model_location())
+        self._recognizer = dlib.face_recognition_model_v1(
+            models.face_recognition_model_location())
+        self._lock = threading.Lock()
+
+    def analyse(self, bgr_image):
+        """Find every face in a BGR image and return a list of Face."""
+        height, width = bgr_image.shape[:2]
+        scale = min(1.0, DETECT_WIDTH / width)
+        small = (cv2.resize(bgr_image, None, fx=scale, fy=scale)
+                 if scale < 1.0 else bgr_image)
+        rgb = np.ascontiguousarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
+        faces = []
+        with self._lock:
+            for rect in self._detector(rgb, 0):
+                shape = self._shapes(rgb, rect)
+                encoding = np.array(
+                    self._recognizer.compute_face_descriptor(rgb, shape, 1))
+                box = (max(int(rect.left() / scale), 0),
+                       max(int(rect.top() / scale), 0),
+                       min(int(rect.right() / scale), width),
+                       min(int(rect.bottom() / scale), height))
+                faces.append(Face(box, encoding))
+        return faces
+
+
+class Gallery:
+    """All enrolled face encodings, with a nearest-person search."""
+
+    def __init__(self, rows=()):
+        # rows: (person_type, person_id, name, encoding_array)
+        self.people = [(r[0], r[1], r[2]) for r in rows]
+        self.encodings = (np.array([r[3] for r in rows])
+                          if rows else np.empty((0, 128)))
+
+    def __len__(self):
+        return len(self.people)
+
+    def match(self, encoding, match_distance=MATCH_DISTANCE,
+              uncertain_distance=UNCERTAIN_DISTANCE):
+        if not len(self.people):
+            return Result("unknown", None, None)
+        distances = np.linalg.norm(self.encodings - encoding, axis=1)
+
+        # Best distance per person (a person can have several photos)
+        best = {}
+        for person, distance in zip(self.people, distances):
+            if person not in best or distance < best[person]:
+                best[person] = float(distance)
+        ranked = sorted(best.items(), key=lambda item: item[1])
+        person, distance = ranked[0]
+        runner_up = ranked[1][1] if len(ranked) > 1 else 9.0
+
+        if distance <= match_distance and runner_up - distance >= MIN_MARGIN:
+            return Result("match", person, distance)
+        if distance <= uncertain_distance:
+            return Result("uncertain", person, distance)
+        return Result("unknown", person, distance)
