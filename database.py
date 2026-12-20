@@ -67,7 +67,8 @@ def create_tables():
     # Extra columns needed by the blueprint screens
     extra = {
         "visitors": ["contact TEXT", "id_reference TEXT"],
-        "verification_records": ["reason TEXT", "reviewer TEXT", "photo_path TEXT"],
+        "verification_records": ["reason TEXT", "reviewer TEXT", "photo_path TEXT",
+                                 "match_distance REAL"],
         "entry_records": ["name TEXT", "method TEXT", "verification_id INTEGER"],
     }
     for table, columns in extra.items():
