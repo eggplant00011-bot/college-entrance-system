@@ -329,22 +329,33 @@ def entry_detail(entry_id):
     details = pd.DataFrame({"Field": [f for f, _ in fields],
                             "Value": [str(v) if v not in (None, "") else "-"
                                       for _, v in fields]})
-    with st.container(border=True):
-        st.subheader("Entry details")
-        st.table(details.set_index("Field"))
-        if photo == "expired":
-            st.info(f"Picture deleted after {RETENTION_DAYS} days "
-                    "(retention policy). The log entry is kept.")
-        elif photo and os.path.exists(photo):
-            st.image(photo, caption="What the entrance camera saw and "
-                     "analysed. Left: the scene with the face boxed. Right: "
-                     "the face crop and the result. Hover and click the "
-                     "arrows to enlarge.")
-        elif photo:
-            st.warning("The picture file is missing.")
-        else:
-            st.caption("No camera picture was stored for this entry "
-                       "(for example a manual or visitor entry).")
+    if photo == "expired":
+        st.info(f"Picture deleted after {RETENTION_DAYS} days "
+                "(retention policy). The log entry is kept.")
+    elif photo and os.path.exists(photo):
+        st.image(photo, caption="What the entrance camera saw and analysed. "
+                 "Left: the scene with the face boxed. Right: the face crop "
+                 "and the result. Hover over the picture and click the "
+                 "arrows to enlarge.")
+    elif photo:
+        st.warning("The picture file is missing.")
+    else:
+        st.caption("No camera picture was stored for this entry "
+                   "(for example a manual or visitor entry).")
+    st.table(details.set_index("Field"))
+
+
+@st.dialog("Entry details", width="large")
+def entry_dialog(entry_id):
+    entry_detail(entry_id)
+
+
+DECISION_COLOURS = {"Verified": "green", "Approved": "green",
+                    "Rejected": "red", "Pending": "orange"}
+SNAPSHOT_LABELS = {"Yes": ":green[Yes]", "Expired": ":gray[Expired]",
+                   "-": ":gray[None]"}
+PAGE_SIZE = 15
+COLUMN_WIDTHS = [2.3, 2, 2, 2.6, 1.5, 1.4, 1.2]
 
 
 # Screen 6
@@ -365,19 +376,36 @@ def entry_records():
                 lambda column: column.str.contains(search, case=False, regex=False))
             data = data[matches.any(axis=1)]
         data = data.reset_index(drop=True)
-        view = data.drop(columns="ID")
-        event = st.dataframe(view, hide_index=True, use_container_width=True,
-                             on_select="rerun", selection_mode="single-row")
-        st.caption(f"{len(data)} entries shown. Click a row to see its "
-                   f"details and snapshot. Snapshots are deleted "
-                   f"automatically after {RETENTION_DAYS} days; the log "
-                   "entry itself is kept.")
-        st.download_button("Export", view.to_csv(index=False),
-                           "entry_log.csv", "text/csv", type="primary")
 
-    chosen = event.selection.rows
-    if chosen:
-        entry_detail(int(data.loc[chosen[0], "ID"]))
+        pages = max(1, -(-len(data) // PAGE_SIZE))
+        page = 1
+        if pages > 1:
+            page = st.number_input(f"Page (1 to {pages})", min_value=1,
+                                   max_value=pages, value=1)
+        st.caption(f"{len(data)} entries. Click View beside an entry to see "
+                   "the picture the camera took and the details. Pictures "
+                   f"are deleted automatically after {RETENTION_DAYS} days; "
+                   "the log entry itself is kept.")
+
+        labels = ["Time", "Person / Visitor", "ID Reference", "Verification",
+                  "Decision", "Snapshot", ""]
+        for column, label in zip(st.columns(COLUMN_WIDTHS), labels):
+            column.markdown(f"**{label}**")
+        if data.empty:
+            st.info("No entries match.")
+        first_row = (page - 1) * PAGE_SIZE
+        for _, row in data.iloc[first_row:first_row + PAGE_SIZE].iterrows():
+            cells = st.columns(COLUMN_WIDTHS, vertical_alignment="center")
+            for cell, name in zip(cells, ["Time", "Person / Visitor",
+                                          "ID Reference", "Verification"]):
+                cell.write(row[name])
+            colour = DECISION_COLOURS.get(row["Decision"], "gray")
+            cells[4].markdown(f":{colour}[{row['Decision']}]")
+            cells[5].markdown(SNAPSHOT_LABELS.get(row["Snapshot"], "-"))
+            if cells[6].button("View", key=f"view_{row['ID']}"):
+                entry_dialog(int(row["ID"]))
+        st.download_button("Export", data.drop(columns="ID").to_csv(index=False),
+                           "entry_log.csv", "text/csv", type="primary")
 
     data = entry_log()
     st.subheader("Summary of all records")
