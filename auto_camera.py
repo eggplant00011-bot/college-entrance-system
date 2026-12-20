@@ -24,6 +24,7 @@ import face_engine as fe
 TRACK_TIMEOUT = 2.0          # seconds without seeing a face before its track ends
 GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
 STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
+SNAPSHOT_WIDTH = 960         # saved snapshots are shrunk to this width
 
 Note = namedtuple("Note", "box label state")
 
@@ -161,9 +162,12 @@ class EntryAnalyser:
         if now - self.last_logged.get(person, -1e9) < self.person_cooldown:
             return                       # already logged a moment ago
         self.last_logged[person] = now
+        distance = min(r.distance for r in track.results
+                       if r.status == "match" and r.person == person)
         database.add_entry(person_type, person_id, name,
                            "Auto face + ID record", "Verified",
-                           face="Matched", id_status="Record found")
+                           face="Matched", id_status="Record found",
+                           photo=self._save_snapshot(track), distance=distance)
 
     def _needs_review(self, track, now):
         track.done = True
@@ -209,9 +213,12 @@ class EntryAnalyser:
         image = track.best_frame.copy()
         left, top, right, bottom = track.best_box
         cv2.rectangle(image, (left, top), (right, bottom), COLOURS[track.state], 3)
+        if image.shape[1] > SNAPSHOT_WIDTH:          # keep files small
+            scale = SNAPSHOT_WIDTH / image.shape[1]
+            image = cv2.resize(image, None, fx=scale, fy=scale)
         name = f"{time.strftime('%Y%m%d_%H%M%S')}_{track.state}_{track.id}.jpg"
         path = os.path.join(database.CAPTURE_DIR, name)
-        cv2.imwrite(path, image)
+        cv2.imwrite(path, image, [cv2.IMWRITE_JPEG_QUALITY, 80])
         return path
 
 
