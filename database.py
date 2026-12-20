@@ -1,7 +1,8 @@
 import os
 import random
 import sqlite3
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 
 import numpy as np
 
@@ -11,6 +12,8 @@ DB_PATH = os.path.join(FOLDER, "college.db")
 # Snapshots of uncertain people and strangers are saved here
 CAPTURE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "captures")
 
+# Snapshots are deleted automatically after this many days
+RETENTION_DAYS = 30
 
 # Connect to the database
 def connect_db():
@@ -76,16 +79,18 @@ def create_tables():
 
 # Save one verification and its entry record together
 def add_entry(person_type, person_id, name, method, status,
-              face="-", id_status="-", reason="", when=None, photo=""):
+              face="-", id_status="-", reason="", when=None, photo="",
+              distance=None):
     when = when or now()
     connection = connect_db()
     with connection:
         cursor = connection.execute("""
             INSERT INTO verification_records (person_type, person_id,
             face_status, id_status, uniform_status, review_status,
-            verification_date, reason, photo_path) VALUES (?,?,?,?,?,?,?,?,?)""",
+            verification_date, reason, photo_path, match_distance)
+            VALUES (?,?,?,?,?,?,?,?,?,?)""",
             (person_type, person_id, face, id_status, "-", status, when,
-             reason, photo))
+             reason, photo, distance))
         connection.execute("""
             INSERT INTO entry_records (person_type, person_id, entry_time,
             entry_status, name, method, verification_id)
@@ -105,6 +110,30 @@ def find_person(college_id):
             return (person_type,) + rows[0]
     return None
 
+# Delete snapshots older than the retention period (log rows are kept)
+def purge_old_captures(days=RETENTION_DAYS):
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    folder = os.path.abspath(CAPTURE_DIR)
+    rows = run("SELECT verification_id, photo_path FROM verification_records "
+               "WHERE photo_path IS NOT NULL AND photo_path NOT IN ('', 'expired') "
+               "AND verification_date < ?", (cutoff,))
+    for verification_id, path in rows:
+        # only ever delete files inside the captures folder
+        if os.path.abspath(path).startswith(folder + os.sep):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+        run("UPDATE verification_records SET photo_path = 'expired' "
+            "WHERE verification_id = ?", (verification_id,))
+    # also remove stray old files that no record points to
+    if os.path.isdir(folder):
+        limit = time.time() - days * 86400
+        for name in os.listdir(folder):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and os.path.getmtime(path) < limit:
+                os.remove(path)
+    return len(rows)
 
 # Face data used by the automatic camera
 def save_face(person_type, person_id, name, encoding):
