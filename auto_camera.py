@@ -1,0 +1,272 @@
+"""Automatic entrance camera.
+
+The camera feed is analysed continuously. For every face:
+  * a known student or staff member is confirmed over several frames
+    and a Verified entry is logged automatically;
+  * an uncertain face or a stranger gets a snapshot saved and is sent to
+    the Manual Review queue for authorised staff.
+
+Nothing here approves an unknown person: those cases always go to staff.
+"""
+import os
+import threading
+import time
+from collections import Counter, namedtuple
+
+import av
+import cv2
+import numpy as np
+from streamlit_webrtc import VideoProcessorBase
+
+import database
+import face_engine as fe
+
+TRACK_TIMEOUT = 2.0          # seconds without seeing a face before its track ends
+GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
+STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
+
+Note = namedtuple("Note", "box label state")
+
+# BGR colours for the on-screen boxes
+COLOURS = {"analysing": (0, 200, 255), "verified": (0, 170, 0),
+           "uncertain": (0, 140, 255), "stranger": (0, 0, 230),
+           "far": (160, 160, 160)}
+
+
+class Track:
+    """One face followed across frames."""
+    _counter = 0
+
+    def __init__(self, box, now):
+        Track._counter += 1
+        self.id = Track._counter
+        self.box = box
+        self.last_seen = now
+        self.results = []          # one fe.Result per analysed frame
+        self.encodings = []
+        self.best_sharpness = -1.0
+        self.best_frame = None
+        self.best_box = box
+        self.done = False
+        self.state = "analysing"
+        self.label = "Analysing..."
+
+
+def _overlap(a, b):
+    """Intersection-over-union of two boxes."""
+    left, top = max(a[0], b[0]), max(a[1], b[1])
+    right, bottom = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, right - left) * max(0, bottom - top)
+    union = ((a[2] - a[0]) * (a[3] - a[1]) +
+             (b[2] - b[0]) * (b[3] - b[1]) - inter)
+    return inter / union if union else 0.0
+
+
+class EntryAnalyser:
+    def __init__(self, engine, match_distance=fe.MATCH_DISTANCE,
+                 uncertain_distance=fe.UNCERTAIN_DISTANCE,
+                 confirm_frames=3, decide_frames=6,
+                 person_cooldown=60, review_cooldown=60):
+        self.engine = engine
+        self.match_distance = match_distance
+        self.uncertain_distance = uncertain_distance
+        self.confirm_frames = confirm_frames      # agreeing frames to confirm someone
+        self.decide_frames = decide_frames        # frames before giving up -> staff
+        self.person_cooldown = person_cooldown    # don't log the same person again
+        self.review_cooldown = review_cooldown    # don't re-send the same stranger
+        self.tracks = []
+        self.gallery = fe.Gallery()
+        self._gallery_time = 0.0
+        self.last_logged = {}      # person -> time of last Verified entry
+        self.last_review = {}      # person -> time of last uncertain case
+        self.recent_strangers = []  # (encoding, time)
+
+    @property
+    def enrolled(self):
+        return len(set(self.gallery.people))
+
+    # ---- main entry point: call once per analysed frame ----
+    def analyse(self, frame, now=None):
+        now = now if now is not None else time.time()
+        self._refresh_gallery(now)
+        notes, used = [], set()
+
+        for face in self.engine.analyse(frame):
+            width = face.box[2] - face.box[0]
+            if width < fe.MIN_FACE_PIXELS:
+                notes.append(Note(face.box, "Come closer", "far"))
+                continue
+            track = self._find_track(face.box, used)
+            if track is None:
+                track = Track(face.box, now)
+                self.tracks.append(track)
+            used.add(track.id)
+            track.box, track.last_seen = face.box, now
+
+            if not track.done:
+                self._observe(track, face, frame)
+                self._decide(track, now)
+            notes.append(Note(track.box, track.label, track.state))
+
+        self.tracks = [t for t in self.tracks
+                       if now - t.last_seen < TRACK_TIMEOUT]
+        return notes
+
+    # ---- helpers ----
+    def _refresh_gallery(self, now):
+        if now - self._gallery_time >= GALLERY_REFRESH:
+            self.gallery = fe.Gallery(database.load_faces())
+            self._gallery_time = now
+
+    def _find_track(self, box, used):
+        best, best_score = None, 0.25
+        for track in self.tracks:
+            if track.id in used:
+                continue
+            score = _overlap(box, track.box)
+            if score > best_score:
+                best, best_score = track, score
+        return best
+
+    def _observe(self, track, face, frame):
+        result = self.gallery.match(face.encoding, self.match_distance,
+                                    self.uncertain_distance)
+        track.results = (track.results + [result])[-15:]
+        track.encodings.append(face.encoding)
+
+        # keep the sharpest frame for the snapshot
+        left, top, right, bottom = face.box
+        crop = frame[top:bottom, left:right]
+        if crop.size:
+            sharpness = cv2.Laplacian(
+                cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()
+            if sharpness > track.best_sharpness:
+                track.best_sharpness = sharpness
+                track.best_frame = frame.copy()
+                track.best_box = face.box
+
+    def _decide(self, track, now):
+        votes = Counter(r.person for r in track.results if r.status == "match")
+        if votes:
+            person, count = votes.most_common(1)[0]
+            if count >= self.confirm_frames and count * 2 > len(track.results):
+                self._verified(track, person, now)
+                return
+        if len(track.results) >= self.decide_frames:
+            self._needs_review(track, now)
+
+    def _verified(self, track, person, now):
+        person_type, person_id, name = person
+        track.done, track.state, track.label = True, "verified", name
+        if now - self.last_logged.get(person, -1e9) < self.person_cooldown:
+            return                       # already logged a moment ago
+        self.last_logged[person] = now
+        database.add_entry(person_type, person_id, name,
+                           "Auto face + ID record", "Verified",
+                           face="Matched", id_status="Record found")
+
+    def _needs_review(self, track, now):
+        track.done = True
+        known = [r for r in track.results if r.distance is not None]
+        closest = min(known, key=lambda r: r.distance) if known else None
+        uncertain = closest is not None and closest.distance <= self.uncertain_distance
+        mean_encoding = np.mean(track.encodings, axis=0)
+
+        if uncertain:
+            track.state, track.label = "uncertain", "Uncertain - sent to staff"
+            person = closest.person
+            if now - self.last_review.get(person, -1e9) < self.review_cooldown:
+                return
+            self.last_review[person] = now
+        else:
+            track.state, track.label = "stranger", "Unknown - sent to staff"
+            self.recent_strangers = [(e, t) for e, t in self.recent_strangers
+                                     if now - t < self.review_cooldown]
+            if any(np.linalg.norm(e - mean_encoding) < STRANGER_SAME_PERSON
+                   for e, _ in self.recent_strangers):
+                return                   # same stranger already sent
+            self.recent_strangers.append((mean_encoding, now))
+
+        photo = self._save_snapshot(track)
+        stamp = time.strftime("%H%M%S", time.localtime(now))
+        if uncertain:
+            person_type, person_id, name = closest.person
+            database.add_entry(
+                person_type, person_id, name, "Auto camera (review)",
+                "Pending", face="Uncertain", id_status="Not confirmed",
+                reason=f"Face match uncertain (closest: {name}, "
+                       f"distance {closest.distance:.2f})", photo=photo)
+        else:
+            database.add_entry(
+                "Unknown", f"CAM-{time.strftime('%Y%m%d', time.localtime(now))}-"
+                           f"{stamp}-{track.id}",
+                "Unknown person", "Auto camera (review)", "Pending",
+                face="Not matched", id_status="Not found",
+                reason="Unknown person at entrance", photo=photo)
+
+    def _save_snapshot(self, track):
+        os.makedirs(database.CAPTURE_DIR, exist_ok=True)
+        image = track.best_frame.copy()
+        left, top, right, bottom = track.best_box
+        cv2.rectangle(image, (left, top), (right, bottom), COLOURS[track.state], 3)
+        name = f"{time.strftime('%Y%m%d_%H%M%S')}_{track.state}_{track.id}.jpg"
+        path = os.path.join(database.CAPTURE_DIR, name)
+        cv2.imwrite(path, image)
+        return path
+
+
+def draw_notes(image, notes):
+    """Draw boxes and labels on a BGR frame (in place)."""
+    for box, label, state in notes:
+        left, top, right, bottom = box
+        colour = COLOURS[state]
+        cv2.rectangle(image, (left, top), (right, bottom), colour, 2)
+        text = label.encode("ascii", "replace").decode()
+        (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+        y = max(top, h + 10)
+        cv2.rectangle(image, (left, y - h - 10), (left + w + 8, y), colour, -1)
+        cv2.putText(image, text, (left + 4, y - 5), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6, (255, 255, 255), 2)
+    return image
+
+
+class CameraProcessor(VideoProcessorBase):
+    """Used by streamlit-webrtc: shows video smoothly while a background
+    thread analyses the most recent frame."""
+
+    def __init__(self, engine):
+        self.analyser = EntryAnalyser(engine)
+        self.error = ""
+        self.faces_in_view = 0
+        self._lock = threading.Lock()
+        self._latest = None
+        self._notes = []
+        self._stop = threading.Event()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def recv(self, frame):
+        image = frame.to_ndarray(format="bgr24")
+        with self._lock:
+            self._latest = image.copy()
+            notes = list(self._notes)
+        draw_notes(image, notes)
+        return av.VideoFrame.from_ndarray(image, format="bgr24")
+
+    def _loop(self):
+        while not self._stop.is_set():
+            with self._lock:
+                frame, self._latest = self._latest, None
+            if frame is None:
+                time.sleep(0.03)
+                continue
+            try:
+                notes = self.analyser.analyse(frame)
+                self.error = ""
+            except Exception as problem:      # keep the camera running
+                notes, self.error = [], str(problem)
+            with self._lock:
+                self._notes = notes
+                self.faces_in_view = len(notes)
+
+    def on_ended(self):
+        self._stop.set()
