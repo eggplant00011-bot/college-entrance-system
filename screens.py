@@ -84,7 +84,15 @@ def get_engine():
     return FaceEngine()
 
 
-RTC_CONFIG = {"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]}
+def rtc_config():
+    servers = [{"urls": ["stun:stun.l.google.com:19302"]}]
+    try:
+        servers.append(dict(st.secrets["turn"]))
+    except Exception:
+        pass  # no TURN configured
+    return {"iceServers": servers}
+
+RTC_CONFIG = rtc_config()
 
 
 @st.fragment(run_every=3)
