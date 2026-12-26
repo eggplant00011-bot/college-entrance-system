@@ -56,22 +56,24 @@ def _box(image, face_box):
     height = bottom - top
     return (max(int(centre - half * width), 0), int(bottom + start * height),
             min(int(centre + half * width), image.shape[1]),
-            min(int(bottom + end * height), image.shape[0]))
+            min(int(bottom + REGIONS["lower"][1] * height), image.shape[0]))
 
 def check(image, face_box):
     profile = load_profile()
     upper = _region(image, face_box, "upper")
     if upper is None:                      # shirt not visible
         return UniformResult("Uncertain", 0.0, None)
-    confidence = _score(upper, profile["upper"])
+    shirt = _score(upper, profile["upper"])
     lower = _region(image, face_box, "lower")
-    if lower is not None and "lower" in profile:
-        lower_score = _score(lower, profile["lower"])
-        confidence = 0.7 * confidence + 0.3 * lower_score
-        if lower_score < 0.5:              # wrong trousers cannot pass
-            confidence = min(confidence, CONF_VERIFIED - 0.01)
-    label = ("Uniform" if confidence >= CONF_VERIFIED else
-             "Uncertain" if confidence >= CONF_UNCLEAR else "Improper")
+    trousers = None if lower is None else _score(lower, profile["lower"])
+    # the uniform is shirt AND trousers: each has to pass on its own
+    if shirt < CONF_UNCLEAR or (trousers is not None and trousers < 0.30):
+        label = "Improper"
+    elif trousers is None or shirt < CONF_VERIFIED or trousers < 0.60:
+        label = "Uncertain"
+    else:
+        label = "Uniform"
+    confidence = min(shirt, trousers or 0.0)
     return UniformResult(label, round(confidence, 2), _box(image, face_box))
 
 
@@ -93,7 +95,7 @@ def find_uniforms(image):
     found = []
     for x, y, w, h, area in stats[1:count].tolist():
         # too small, too large (a wall) or the wrong shape for a shirt
-        if (area < 900 or area > 0.25 * width * height
+        if (area < 250 or area > 0.25 * width * height
                 or not 0.6 <= h / w <= 2.8 or area < 0.45 * w * h):
             continue
         below = masks.get("lower")
@@ -101,7 +103,7 @@ def find_uniforms(image):
             continue
         legs = below[y + h:y + h + int(0.6 * h), x + w // 6:x + w - w // 6]
         if legs.size and legs.mean() / 255 >= 0.40:
-            found.append((x, y, x + w, y + h))
+            found.append((x, y, x + w, min(y + int(2.2 * h), height)))
     return found
 
 

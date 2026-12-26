@@ -11,7 +11,7 @@ Nothing here approves an unknown person: those cases always go to staff.
 import os
 import threading
 import time
-from collections import Counter, namedtuple
+from collections import Counter, deque, namedtuple
 
 import av
 import cv2
@@ -26,7 +26,10 @@ RESCAN_SECONDS = 60          # someone still in view is checked again
 TRACK_TIMEOUT = 4.0          # seconds without seeing a face before its track ends
 GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
 STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
-SNAPSHOT_WIDTH = 960         # saved snapshots are shrunk to this width
+SNAPSHOT_WIDTH = 1280        # saved snapshots are shrunk to this width
+SNAP_SECONDS = 1.0           # how often a photo is taken for scanning
+QUEUE_SIZE = 15              # photos waiting; the oldest is dropped first
+SURE_FACE_PIXELS = 48        # smaller faces are never accepted automatically
 
 Note = namedtuple("Note", "box label state uniform", defaults=(None,))
 UNIFORM_COLOURS = {"Uniform": (0, 170, 0), "Uncertain": (0, 200, 255),
@@ -147,7 +150,7 @@ class EntryAnalyser:
         # two separate searches: one for uniforms, one for faces
         shirts = (uniform_check.find_uniforms(frame)
                   if self.check_uniform else [])
-        faces = self.engine.analyse(frame)
+        faces = self.engine.analyse_zoomed(frame)
         self.tracks = [t for t in self.tracks
                        if not (t.done and now - t.started >= RESCAN_SECONDS)]
 
@@ -180,6 +183,10 @@ class EntryAnalyser:
                 self._verified(track, track.person, now)
             notes.append(Note(track.box, track.label, track.state, uniform))
 
+        # someone who left before a decision is still submitted
+        for track in self.tracks:
+            if not track.done and now - track.last_seen >= TRACK_TIMEOUT:
+                self._close(track, now)
         self.tracks = [t for t in self.tracks
                        if now - t.last_seen < TRACK_TIMEOUT]
         alone = [s for s in shirts
@@ -199,7 +206,7 @@ class EntryAnalyser:
                 self.bodies.append(body)
             body[0], body[1], body[2] = shirt, body[1] + 1, now
             notes.append(Note(shirt, "Uniform - face not seen", "far"))
-            if body[1] == self.decide_frames and \
+            if body[1] == 2 and \
                     now - self.last_body >= self.review_cooldown:
                 self.last_body = now
                 stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
@@ -238,6 +245,9 @@ class EntryAnalyser:
     def _observe(self, track, face, frame, uniform):
         result = self.gallery.match(face.encoding, self.match_distance,
                                     self.uncertain_distance)
+        if (result.status == "match"
+                and face.box[2] - face.box[0] < SURE_FACE_PIXELS):
+            result = result._replace(status="uncertain")
         track.results = (track.results + [result])[-15:]
         track.encodings.append(face.encoding)
         if uniform:
@@ -253,6 +263,13 @@ class EntryAnalyser:
                 track.best_sharpness = sharpness
                 track.best_frame = frame.copy()
                 track.best_box = face.box
+
+    def _close(self, track, now):
+        votes = Counter(r.person for r in track.results if r.status == "match")
+        if votes:
+            self._verified(track, votes.most_common(1)[0][0], now)
+        else:
+            self._needs_review(track, now)
 
     def _decide(self, track, now):
         votes = Counter(r.person for r in track.results if r.status == "match")
@@ -413,28 +430,38 @@ class CameraProcessor(VideoProcessorBase):
         self.error = ""
         self.faces_in_view = 0
         self._lock = threading.Lock()
-        self._latest = None
+        self._queue = deque(maxlen=QUEUE_SIZE)
+        self._last_snap = 0.0
+        self.status = ""
         self._notes = []
         self._stop = threading.Event()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def recv(self, frame):
         image = frame.to_ndarray(format="bgr24")
+        now = time.time()
         with self._lock:
-            self._latest = image.copy()
+            if now - self._last_snap >= SNAP_SECONDS:
+                self._last_snap = now
+                self._queue.append((now, image.copy()))
             notes = list(self._notes)
+            waiting = len(self._queue)
         draw_notes(image, notes)
+        self.status = (f"Camera {image.shape[1]}x{image.shape[0]} | "
+                       f"photos waiting: {waiting}")
+        cv2.putText(image, self.status, (10, image.shape[0] - 12), FONT, 0.6,
+                    (255, 255, 255), 1)
         return av.VideoFrame.from_ndarray(image, format="bgr24")
 
     def _loop(self):
         while not self._stop.is_set():
             with self._lock:
-                frame, self._latest = self._latest, None
-            if frame is None:
+                item = self._queue.popleft() if self._queue else None
+            if item is None:
                 time.sleep(0.03)
                 continue
             try:
-                notes = self.analyser.analyse(frame)
+                notes = self.analyser.analyse(item[1], now=item[0])
                 self.error = ""
             except Exception as problem:      # keep the camera running
                 notes, self.error = [], str(problem)

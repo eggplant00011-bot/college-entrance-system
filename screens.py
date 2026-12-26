@@ -189,8 +189,8 @@ def live_verification():
                     st.warning(f"Sent to manual review: {reason}")
 
     with uniform_tab:
-        st.info("Photograph the student from the face down to at least the "
-                "chest. The automatic camera also runs this check.")
+        st.info("Photograph the student's full body: face, shirt and "
+                "trousers. The automatic camera also runs this check.")
         st.warning("Supporting check only. Unclear results go to staff review.")
         with st.form("uniform_form", clear_on_submit=True):
             college_id = st.text_input("College ID of a student verified today")

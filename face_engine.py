@@ -18,7 +18,7 @@ MATCH_DISTANCE = 0.50       # at or below this: confident match
 UNCERTAIN_DISTANCE = 0.60   # between the two limits: uncertain
 MIN_MARGIN = 0.04           # best person must beat the runner-up by this much
 DETECT_WIDTH = 1280         # wider search finds faces farther away
-MIN_FACE_PIXELS = 40        # smaller faces are "too far" to judge
+MIN_FACE_PIXELS = 24        # smaller faces are "too far" to judge
 
 Face = namedtuple("Face", "box encoding")            # box = (left, top, right, bottom)
 Result = namedtuple("Result", "status person distance")
@@ -37,10 +37,31 @@ class FaceEngine:
             models.face_recognition_model_location())
         self._lock = threading.Lock()
 
-    def analyse(self, bgr_image):
+    def analyse_zoomed(self, bgr_image):
+        """Also search four enlarged, overlapping parts of the picture,
+        which finds faces too small to see in the whole view."""
+        faces = self.analyse(bgr_image)
+        height, width = bgr_image.shape[:2]
+        tile_w, tile_h = int(width * 0.6), int(height * 0.6)
+        for x in (0, width - tile_w):
+            for y in (0, height - tile_h):
+                tile = bgr_image[y:y + tile_h, x:x + tile_w]
+                tile = cv2.resize(tile, None, fx=1.6, fy=1.6,
+                                  interpolation=cv2.INTER_CUBIC)
+                for face in self.analyse(tile, tile.shape[1]):
+                    left, top, right, bottom = (int(v / 1.6) for v in face.box)
+                    box = (left + x, top + y, right + x, bottom + y)
+                    centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+                    if not any(f.box[0] <= centre[0] <= f.box[2] and
+                               f.box[1] <= centre[1] <= f.box[3]
+                               for f in faces):
+                        faces.append(Face(box, face.encoding))
+        return faces
+
+    def analyse(self, bgr_image, detect_width=DETECT_WIDTH):
         """Find every face in a BGR image and return a list of Face."""
         height, width = bgr_image.shape[:2]
-        scale = min(1.0, DETECT_WIDTH / width)
+        scale = min(1.0, detect_width / width)
         small = (cv2.resize(bgr_image, None, fx=scale, fy=scale)
                  if scale < 1.0 else bgr_image)
         rgb = np.ascontiguousarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
