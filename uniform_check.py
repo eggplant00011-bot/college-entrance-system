@@ -1,0 +1,120 @@
+"""Uniform check (supporting check only).
+
+Compares the clothing below a detected face with the calibrated uniform
+colours. Unclear results go to staff review; nobody is auto-rejected.
+"""
+import json
+import os
+from collections import namedtuple
+
+import cv2
+import numpy as np
+
+CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "uniform_config.json")
+CONF_VERIFIED = 0.70   # at or above this -> verified
+CONF_UNCLEAR = 0.40    # between the two -> unclear
+
+# Regions measured in face heights below the chin: (top, bottom, half width)
+REGIONS = {"upper": (0.5, 2.0, 0.8), "lower": (4.0, 5.5, 0.7)}
+
+# label: "Yes" | "Unclear" | "No"
+UniformResult = namedtuple("UniformResult", "label confidence")
+
+
+def load_profile():
+    with open(CONFIG_FILE) as f:
+        return json.load(f)["Student"]
+
+
+def _region(image, box, part):
+    """The clothing area, or None if too little of it is in the picture."""
+    left, top, right, bottom = box
+    width, height = right - left, bottom - top
+    start, end, half = REGIONS[part]
+    y1, y2 = int(bottom + start * height), int(bottom + end * height)
+    centre = (left + right) / 2
+    x1 = max(int(centre - half * width), 0)
+    x2 = min(int(centre + half * width), image.shape[1])
+    crop = image[y1:min(y2, image.shape[0]), x1:x2]
+    if crop.size == 0 or crop.shape[0] < max(20, 0.4 * (y2 - y1)):
+        return None
+    return crop
+
+
+def _score(crop, limits):
+    mask = cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV),
+                       np.array(limits[0]), np.array(limits[1]))
+    return min(1.0, float(mask.mean()) / 255 / 0.60)
+
+
+def check(image, face_box):
+    profile = load_profile()
+    upper = _region(image, face_box, "upper")
+    if upper is None:                      # shirt not visible
+        return UniformResult("Unclear", 0.0)
+    confidence = _score(upper, profile["upper"])
+    lower = _region(image, face_box, "lower")
+    if lower is not None and "lower" in profile:
+        lower_score = _score(lower, profile["lower"])
+        confidence = 0.7 * confidence + 0.3 * lower_score
+        if lower_score < 0.5:              # wrong trousers cannot pass
+            confidence = min(confidence, CONF_VERIFIED - 0.01)
+    label = ("Yes" if confidence >= CONF_VERIFIED else
+             "Unclear" if confidence >= CONF_UNCLEAR else "No")
+    return UniformResult(label, round(confidence, 2))
+
+
+def _sample_pixels(image, faces):
+    """HSV pixels of shirt and trousers from one calibration photo."""
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    if len(faces) == 1:
+        crops = {p: _region(hsv, faces[0].box, p) for p in REGIONS}
+        return {p: c.reshape(-1, 3) for p, c in crops.items() if c is not None}
+    # No usable face: expect a full-body photo on a plain white background
+    border = np.concatenate([hsv[:, 0], hsv[:, -1]])
+    if np.median(border[:, 1]) > 30 or np.median(border[:, 2]) < 200:
+        return {}
+    mask = ((hsv[:, :, 1] > 18) | (hsv[:, :, 2] < 225)).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    if count < 2:
+        return {}
+    person = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    x, y, w, h = stats[person, :4]
+    samples = {}
+    for part, (start, end) in {"upper": (0.20, 0.42),
+                               "lower": (0.60, 0.85)}.items():
+        rows = slice(y + int(start * h), y + int(end * h))
+        inside = labels[rows, x:x + w] == person
+        samples[part] = hsv[rows, x:x + w][inside]
+    return samples
+
+
+def _colour_range(pixels):
+    low, middle, high = np.percentile(pixels, [10, 50, 90], axis=0)
+    if middle[2] < 70:       # very dark cloth: hue and saturation are noise
+        return [[0, 0, 0], [179, 255, int(min(high[2] + 30, 255))]]
+    lo = low - [4, 10, 60]
+    hi = high + [6, 30, 0]
+    hi[2] = 255
+    return [np.clip(lo, 0, 255).astype(int).tolist(),
+            np.clip(hi, 0, [179, 255, 255]).astype(int).tolist()]
+
+
+def calibrate(photos):
+    """photos: list of (bgr_image, faces). Returns the number of photos used."""
+    collected, used = {"upper": [], "lower": []}, 0
+    for image, faces in photos:
+        samples = _sample_pixels(image, faces)
+        used += bool(samples)
+        for part, pixels in samples.items():
+            if len(pixels):
+                collected[part].append(pixels)
+    if not collected["upper"]:
+        return 0
+    profile = {part: _colour_range(np.concatenate(found))
+               for part, found in collected.items() if found}
+    with open(CONFIG_FILE, "w") as f:
+        json.dump({"Student": profile}, f, indent=2)
+    return used
