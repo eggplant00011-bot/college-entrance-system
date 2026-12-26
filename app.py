@@ -56,6 +56,7 @@ PAGES = {
 
 if "page" not in st.session_state:
     st.session_state.page = "Overview"
+if "history" not in st.session_state:
     st.session_state.history = []
 
 
