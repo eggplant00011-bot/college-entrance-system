@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 from streamlit_webrtc import WebRtcMode, webrtc_streamer
 
+import uniform_check
 from auto_camera import CameraProcessor
 from database import (RETENTION_DAYS, add_entry, clear_faces, face_count,
                       find_person, load_sample_data, now, purge_old_captures,
@@ -123,6 +124,7 @@ def auto_camera_tab():
         "Match strictness (lower = stricter)", 0.35, 0.60, 0.50, 0.01,
         help="A face closer than this to an enrolled person is a match. "
              "Faces within 0.10 above it are 'uncertain' and go to staff.")
+    check_uniform = st.checkbox("Check student uniform", value=True)
     engine = get_engine()
     camera = webrtc_streamer(
         key="entrance-camera", mode=WebRtcMode.SENDRECV,
@@ -135,6 +137,7 @@ def auto_camera_tab():
         analyser = camera.video_processor.analyser
         analyser.match_distance = strictness
         analyser.uncertain_distance = strictness + 0.10
+        analyser.check_uniform = check_uniform
         if analyser.enrolled == 0:
             st.warning("No faces are enrolled yet, so every face will be "
                        "treated as a stranger. Enrol people in Settings.")
@@ -186,12 +189,12 @@ def live_verification():
                     st.warning(f"Sent to manual review: {reason}")
 
     with uniform_tab:
-        st.info("The uniform check is still confirmed by the operator.")
+        st.info("Photograph the student from the face down to at least the "
+                "chest. The automatic camera also runs this check.")
         st.warning("Supporting check only. Unclear results go to staff review.")
         with st.form("uniform_form", clear_on_submit=True):
             college_id = st.text_input("College ID of a student verified today")
-            result = st.radio("Uniform detected", ["Yes", "Unclear", "No"],
-                              horizontal=True)
+            photo = st.camera_input("Photo of the student")
             if st.form_submit_button("Save uniform check"):
                 person = find_person(college_id.strip())
                 rows = []
@@ -201,9 +204,15 @@ def live_verification():
                         "WHERE person_id = ? AND person_type = 'Student' AND "
                         "entry_time LIKE ? ORDER BY entry_id DESC LIMIT 1",
                         (person[1], today() + "%"))
+                image = (cv2.imdecode(np.frombuffer(photo.getvalue(), np.uint8),
+                                      cv2.IMREAD_COLOR) if photo else None)
+                faces = get_engine().analyse(image) if image is not None else []
                 if not rows:
                     st.error("Verify this student's face and ID first.")
+                elif len(faces) != 1:
+                    st.error("Take a photo showing exactly one clear face.")
                 else:
+                    result = uniform_check.check(image, faces[0].box).label
                     entry_id, verification_id = rows[0]
                     run("UPDATE verification_records SET uniform_status = ? "
                         "WHERE verification_id = ?", (result, verification_id))
@@ -213,7 +222,7 @@ def live_verification():
                             "WHERE verification_id = ?", (verification_id,))
                         run("UPDATE entry_records SET entry_status = 'Pending' "
                             "WHERE entry_id = ?", (entry_id,))
-                    st.success("Uniform check saved.")
+                    st.success(f"Uniform check saved: {result}")
 
 
 # Screen 4
@@ -423,9 +432,10 @@ def entry_records():
 
 def settings():
     header("Settings", "Register people and manage sample data")
-    student_tab, staff_tab, face_tab, privacy_tab, data_tab = st.tabs(
+    (student_tab, staff_tab, face_tab, uniform_tab, privacy_tab,
+     data_tab) = st.tabs(
         ["Student Registration", "Staff Registration", "Face Enrolment",
-         "Privacy", "Sample Data"])
+         "Uniform Calibration", "Privacy", "Sample Data"])
     with student_tab:
         register("students", "student_id", "Student ID", "year", "Year",
                  ["1st Year", "2nd Year", "3rd Year"])
@@ -434,6 +444,8 @@ def settings():
                  ["Lecturer", "Professor", "Office Staff", "Other"])
     with face_tab:
         enrol_faces()
+    with uniform_tab:
+        calibrate_uniform()
     with privacy_tab:
         privacy_settings()
     with data_tab:
@@ -507,6 +519,26 @@ def enrol_faces():
     if remove.button("Remove this person's face data"):
         clear_faces(person_type, person_id)
         st.success("Face data removed.")
+
+def calibrate_uniform():
+    st.write("Upload photos of the student uniform, taken where the entrance "
+             "camera is. Show the face and clothing, or use full-body photos "
+             "on a plain white background. This replaces the saved colours.")
+    files = st.file_uploader("Uniform photos", type=["jpg", "jpeg", "png"],
+                             accept_multiple_files=True, key="uniform_files")
+    if st.button("Calibrate uniform", disabled=not files):
+        photos = []
+        for file in files:
+            image = cv2.imdecode(np.frombuffer(file.getvalue(), np.uint8),
+                                 cv2.IMREAD_COLOR)
+            if image is not None:
+                photos.append((image, get_engine().analyse(image)))
+        used = uniform_check.calibrate(photos)
+        if used:
+            st.success(f"Calibrated from {used} of {len(files)} photo(s).")
+        else:
+            st.error("No usable photo. The old colours were kept.")
+
 
 def privacy_settings():
     st.write(f"Entry snapshots (verified, uncertain and unknown people) are "
