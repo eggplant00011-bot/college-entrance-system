@@ -20,6 +20,7 @@ from streamlit_webrtc import VideoProcessorBase
 
 import database
 import face_engine as fe
+import uniform_check
 
 TRACK_TIMEOUT = 2.0          # seconds without seeing a face before its track ends
 GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
@@ -31,6 +32,7 @@ Note = namedtuple("Note", "box label state")
 # BGR colours for the on-screen boxes
 COLOURS = {"analysing": (0, 200, 255), "verified": (0, 170, 0),
            "uncertain": (0, 140, 255), "stranger": (0, 0, 230),
+           "uniform": (0, 140, 255),
            "far": (160, 160, 160)}
 
 
@@ -38,7 +40,7 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 PANEL_WIDTH = 340            # result panel beside the scene in saved pictures
 MIN_PICTURE_HEIGHT = 560
 TITLES = {"verified": "ACCEPTED", "uncertain": "UNCERTAIN",
-          "stranger": "UNKNOWN PERSON"}
+          "stranger": "UNKNOWN PERSON", "uniform": "CHECK UNIFORM"}
 
 
 def build_evidence(frame, box, state, lines):
@@ -86,6 +88,7 @@ class Track:
         self.last_seen = now
         self.results = []          # one fe.Result per analysed frame
         self.encodings = []
+        self.uniforms = []         # one UniformResult per analysed frame
         self.best_sharpness = -1.0
         self.best_frame = None
         self.best_box = box
@@ -108,7 +111,8 @@ class EntryAnalyser:
     def __init__(self, engine, match_distance=fe.MATCH_DISTANCE,
                  uncertain_distance=fe.UNCERTAIN_DISTANCE,
                  confirm_frames=3, decide_frames=6,
-                 person_cooldown=60, review_cooldown=60):
+                 person_cooldown=60, review_cooldown=60,
+                 check_uniform=True):
         self.engine = engine
         self.match_distance = match_distance
         self.uncertain_distance = uncertain_distance
@@ -116,6 +120,7 @@ class EntryAnalyser:
         self.decide_frames = decide_frames        # frames before giving up -> staff
         self.person_cooldown = person_cooldown    # don't log the same person again
         self.review_cooldown = review_cooldown    # don't re-send the same stranger
+        self.check_uniform = check_uniform
         self.tracks = []
         self.gallery = fe.Gallery()
         self._gallery_time = 0.0
@@ -175,6 +180,8 @@ class EntryAnalyser:
                                     self.uncertain_distance)
         track.results = (track.results + [result])[-15:]
         track.encodings.append(face.encoding)
+        if self.check_uniform:
+            track.uniforms.append(uniform_check.check(frame, face.box))
 
         # keep the sharpest frame for the snapshot
         left, top, right, bottom = face.box
@@ -205,11 +212,25 @@ class EntryAnalyser:
         self.last_logged[person] = now
         distance = min(r.distance for r in track.results
                        if r.status == "match" and r.person == person)
+        status, reason, uniform = "Verified", "", "-"
+        if person_type == "Student" and track.uniforms:
+            # the middle result, so one bad frame does not decide
+            ranked = sorted(track.uniforms, key=lambda u: u.confidence)
+            result = ranked[len(ranked) // 2]
+            uniform = result.label
+            if uniform != "Yes":
+                status = "Pending"
+                reason = ("Uniform check unclear" if uniform == "Unclear"
+                          else "Uniform not detected")
+                track.state = "uniform"
+                track.label = f"{name} - check uniform"
         lines = [name, f"ID: {person_id} ({person_type})",
                  f"Match distance: {distance:.2f}", "Matches enrolled face",
+                 f"Uniform: {uniform}",
                  time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))]
         database.add_entry(person_type, person_id, name,
-                           "Auto face + ID record", "Verified",
+                           "Auto face + ID record", status,
+                           reason=reason, uniform=uniform,
                            face="Matched", id_status="Record found",
                            photo=self._save_snapshot(track, lines),
                            distance=distance)
