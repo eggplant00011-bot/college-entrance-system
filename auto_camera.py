@@ -209,7 +209,7 @@ class EntryAnalyser:
         votes = Counter(r.person for r in track.results if r.status == "match")
         if votes:
             person, count = votes.most_common(1)[0]
-                     latest = track.uniforms[-1].label if track.uniforms else None
+            latest = track.uniforms[-1].label if track.uniforms else None
             dressed = (self.check_uniform and person[0] == "Student"
                        and latest == "Uniform")
             # in uniform: accept on the first face match, without waiting
