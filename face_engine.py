@@ -17,8 +17,8 @@ import numpy as np
 MATCH_DISTANCE = 0.50       # at or below this: confident match
 UNCERTAIN_DISTANCE = 0.60   # between the two limits: uncertain
 MIN_MARGIN = 0.04           # best person must beat the runner-up by this much
-DETECT_WIDTH = 640          # frames are shrunk to this width for speed
-MIN_FACE_PIXELS = 70        # smaller faces are "too far" to judge
+DETECT_WIDTH = 1280         # wider search finds faces farther away
+MIN_FACE_PIXELS = 40        # smaller faces are "too far" to judge
 
 Face = namedtuple("Face", "box encoding")            # box = (left, top, right, bottom)
 Result = namedtuple("Result", "status person distance")
@@ -46,10 +46,17 @@ class FaceEngine:
         rgb = np.ascontiguousarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
         faces = []
         with self._lock:
-            for rect in self._detector(rgb, 0):
-                shape = self._shapes(rgb, rect)
+            full = np.ascontiguousarray(
+                cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB))
+            # upsampling once finds faces about half the size
+            for rect in self._detector(rgb, 1):
+                # describe the face from the full-size picture: more detail
+                large = dlib.rectangle(
+                    int(rect.left() / scale), int(rect.top() / scale),
+                    int(rect.right() / scale), int(rect.bottom() / scale))
+                shape = self._shapes(full, large)
                 encoding = np.array(
-                    self._recognizer.compute_face_descriptor(rgb, shape, 1))
+                    self._recognizer.compute_face_descriptor(full, shape, 1))
                 box = (max(int(rect.left() / scale), 0),
                        max(int(rect.top() / scale), 0),
                        min(int(rect.right() / scale), width),

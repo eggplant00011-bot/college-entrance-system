@@ -75,6 +75,44 @@ def check(image, face_box):
     return UniformResult(label, round(confidence, 2), _box(image, face_box))
 
 
+def find_uniforms(image):
+    """Search the whole picture for uniforms, without using faces.
+
+    A uniform is a shirt-coloured area with trouser colour right below it.
+    Returns a list of boxes (left, top, right, bottom) around the shirts.
+    """
+    profile = load_profile()
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    masks = {part: cv2.inRange(hsv, np.array(limits[0]), np.array(limits[1]))
+             for part, limits in profile.items()}
+    kernel = np.ones((5, 5), np.uint8)
+    shirt = cv2.morphologyEx(masks["upper"], cv2.MORPH_OPEN, kernel)
+    shirt = cv2.morphologyEx(shirt, cv2.MORPH_CLOSE, kernel)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(shirt)
+    height, width = image.shape[:2]
+    found = []
+    for x, y, w, h, area in stats[1:count].tolist():
+        # too small, too large (a wall) or the wrong shape for a shirt
+        if (area < 900 or area > 0.25 * width * height
+                or not 0.6 <= h / w <= 2.8 or area < 0.45 * w * h):
+            continue
+        below = masks.get("lower")
+        if below is None:
+            continue
+        legs = below[y + h:y + h + int(0.6 * h), x + w // 6:x + w - w // 6]
+        if legs.size and legs.mean() / 255 >= 0.40:
+            found.append((x, y, x + w, y + h))
+    return found
+
+
+def belongs_to(shirt_box, face_box):
+    """True if this shirt sits just below this face."""
+    left, top, right, bottom = face_box
+    size = bottom - top
+    return (shirt_box[0] <= (left + right) / 2 <= shirt_box[2]
+            and -0.5 * size <= shirt_box[1] - bottom <= 1.5 * size)
+
+
 def _sample_pixels(image, faces):
     """HSV pixels of shirt and trousers from one calibration photo."""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)

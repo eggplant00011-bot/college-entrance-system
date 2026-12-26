@@ -129,8 +129,8 @@ def auto_camera_tab():
     camera = webrtc_streamer(
         key="entrance-camera", mode=WebRtcMode.SENDRECV,
         rtc_configuration=RTC_CONFIG, async_processing=True,
-        media_stream_constraints={"video": {"width": {"ideal": 1280},
-                                            "height": {"ideal": 720}},
+        media_stream_constraints={"video": {"width": {"ideal": 1920},
+                                            "height": {"ideal": 1080}},
                                   "audio": False},
         video_processor_factory=lambda: CameraProcessor(engine))
     if camera.video_processor:
