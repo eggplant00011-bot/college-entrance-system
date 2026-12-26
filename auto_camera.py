@@ -22,7 +22,8 @@ import database
 import face_engine as fe
 import uniform_check
 
-TRACK_TIMEOUT = 2.0          # seconds without seeing a face before its track ends
+RESCAN_SECONDS = 60          # someone still in view is checked again
+TRACK_TIMEOUT = 4.0          # seconds without seeing a face before its track ends
 GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
 STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
 SNAPSHOT_WIDTH = 960         # saved snapshots are shrunk to this width
@@ -88,6 +89,7 @@ class Track:
         self.id = Track._counter
         self.box = box
         self.last_seen = now
+        self.started = now
         self.results = []          # one fe.Result per analysed frame
         self.encodings = []
         self.uniforms = []         # one UniformResult per analysed frame
@@ -112,7 +114,7 @@ def _overlap(a, b):
 class EntryAnalyser:
     def __init__(self, engine, match_distance=fe.MATCH_DISTANCE,
                  uncertain_distance=fe.UNCERTAIN_DISTANCE,
-                 confirm_frames=3, decide_frames=8,
+                 confirm_frames=2, decide_frames=5,
                  person_cooldown=60, review_cooldown=60,
                  check_uniform=True):
         self.engine = engine
@@ -130,6 +132,8 @@ class EntryAnalyser:
         self.last_flagged = {}     # person -> time of last uniform case
         self.last_review = {}      # person -> time of last uncertain case
         self.recent_strangers = []  # (encoding, time)
+        self.bodies = []           # uniforms seen without a face
+        self.last_body = -1e9
 
     @property
     def enrolled(self):
@@ -140,8 +144,14 @@ class EntryAnalyser:
         now = now if now is not None else time.time()
         self._refresh_gallery(now)
         notes, used = [], set()
+        # two separate searches: one for uniforms, one for faces
+        shirts = (uniform_check.find_uniforms(frame)
+                  if self.check_uniform else [])
+        faces = self.engine.analyse(frame)
+        self.tracks = [t for t in self.tracks
+                       if not (t.done and now - t.started >= RESCAN_SECONDS)]
 
-        for face in self.engine.analyse(frame):
+        for face in faces:
             width = face.box[2] - face.box[0]
             if width < fe.MIN_FACE_PIXELS:
                 notes.append(Note(face.box, "Come closer", "far"))
@@ -156,6 +166,10 @@ class EntryAnalyser:
             # the body is checked on every frame, for everyone in view
             uniform = (uniform_check.check(frame, face.box)
                        if self.check_uniform else None)
+            for shirt in shirts:
+                if uniform_check.belongs_to(shirt, face.box):
+                    uniform = uniform_check.UniformResult(
+                        "Uniform", 1.0, shirt)
          
             if not track.done:
                 self._observe(track, face, frame, uniform)
@@ -168,7 +182,42 @@ class EntryAnalyser:
 
         self.tracks = [t for t in self.tracks
                        if now - t.last_seen < TRACK_TIMEOUT]
+        alone = [s for s in shirts
+                 if not any(uniform_check.belongs_to(s, f.box) for f in faces)]
+        notes += self._uniform_only(frame, alone, now)
         return notes
+
+    def _uniform_only(self, frame, shirts, now):
+        """A uniform with no face: after a few sightings, ask staff."""
+        notes = []
+        self.bodies = [b for b in self.bodies if now - b[2] < TRACK_TIMEOUT]
+        for shirt in shirts:
+            body = next((b for b in self.bodies
+                         if _overlap(shirt, b[0]) > 0.25), None)
+            if body is None:
+                body = [shirt, 0, now]          # box, sightings, last seen
+                self.bodies.append(body)
+            body[0], body[1], body[2] = shirt, body[1] + 1, now
+            notes.append(Note(shirt, "Uniform - face not seen", "far"))
+            if body[1] == self.decide_frames and \
+                    now - self.last_body >= self.review_cooldown:
+                self.last_body = now
+                stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+                photo = self._save_body(frame, shirt, stamp)
+                database.add_entry(
+                    "Unknown", f"BODY-{stamp}", "Person in uniform",
+                    "Auto camera (review)", "Pending", face="Not seen",
+                    reason="Uniform seen, face not identified",
+                    uniform="Uniform", photo=photo)
+        return notes
+
+    def _save_body(self, frame, box, stamp):
+        os.makedirs(database.CAPTURE_DIR, exist_ok=True)
+        picture = frame.copy()
+        cv2.rectangle(picture, box[:2], box[2:], COLOURS["uncertain"], 3)
+        path = os.path.join(database.CAPTURE_DIR, f"{stamp}_body.jpg")
+        cv2.imwrite(path, picture, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return path
 
     # ---- helpers ----
     def _refresh_gallery(self, now):
