@@ -19,7 +19,6 @@ DEPARTMENTS = ["BCA", "BBA", "BCom", "BA", "BSc", "Other"]
 
 
 def header(title, subtitle):
-    st.markdown('<span class="admin">ADMIN</span>', unsafe_allow_html=True)
     st.title(title)
     st.caption(subtitle)
 
@@ -40,44 +39,48 @@ def overview():
     verified = count("entry_status = 'Verified'")
     pending = count("entry_status = 'Pending'")
     visitors = count("person_type = 'Visitor'")
-    cards = [
-        ("Today's Entries", count("1"), "Registered entries", "#2563eb"),
-        ("Verified", verified, "Face + college ID", "#16a34a"),
-        ("Pending Review", pending, "Requires staff decision", "#d97706"),
-        ("Visitors", visitors, "Registered today", "#0f766e"),
-    ]
-    for column, (label, value, note, colour) in zip(st.columns(4), cards):
-        column.markdown(
-            f'<div class="card" style="border-left-color:{colour}">{label}'
-            f'<b>{value}</b><span>{note}</span></div>', unsafe_allow_html=True)
+    tiles = [("Today's entries", count("1"), "All records", "#d3e3fd"),
+             ("Verified", verified, "Face and college ID", "#e6f4ea"),
+             ("Waiting for review", pending, "Needs a staff decision", "#fef0d6"),
+             ("Visitors", visitors, "Registered today", "#d5f0ee")]
+    st.markdown('<div class="tiles">' + "".join(
+        f'<div class="tile" style="background:{colour}">{label}<b>{value}</b>'
+        f'<small>{note}</small></div>'
+        for label, value, note, colour in tiles) + '</div>',
+        unsafe_allow_html=True)
 
-    left, right = st.columns([3, 2])
-    with left.container(border=True):
-        st.subheader("Entry activity")
+    with st.container(key="card_status"):
+        st.subheader("Verification status")
+        parts = [("Verified", verified, "#1e8e3e"), ("Pending", pending, "#f9ab00"),
+                 ("Improper", count("entry_status = 'Improper'"), "#d93025"),
+                 ("Visitor", visitors, "#00897b")]
+        total = max(sum(p[1] for p in parts), 1)
+        st.markdown('<div class="split">' + "".join(
+            f'<span style="width:{v / total:.1%};background:{c}"></span>'
+            for _, v, c in parts if v) + '</div>' + " &nbsp; ".join(
+            f'<span style="color:{c}">●</span> {n} {v}' for n, v, c in parts),
+            unsafe_allow_html=True)
+
+    left, right = st.columns([2, 1])
+    with left.container(key="card_activity"):
+        st.subheader("Entries by hour")
         rows = run("SELECT substr(entry_time, 12, 2), COUNT(*) FROM entry_records "
                    "WHERE entry_time LIKE ? GROUP BY 1 ORDER BY 1", (today() + "%",))
         if rows:
             st.bar_chart(table(rows, ["Hour", "Entries"]), x="Hour",
-                         y="Entries", color="#2563eb")
+                         y="Entries", color="#0b57d0")
         else:
-            st.info("No entries yet today. Verify a person, or load sample "
+            st.info("No entries yet today. Start the camera, or load sample "
                     "data from Settings.")
-    with right:
-        total = max(count("1"), 1)
-        with st.container(border=True):
-            st.subheader("Verification status")
-            for label, value in [("Verified", verified), ("Pending", pending),
-                                 ("Visitor", visitors)]:
-                st.progress(min(value / total, 1.0), text=f"{label}: {value}")
-        with st.container(border=True):
-            st.subheader("Recent alerts")
-            alerts = run("SELECT reason FROM verification_records WHERE "
-                         "review_status = 'Pending' ORDER BY verification_id "
-                         "DESC LIMIT 3")
-            for (reason,) in alerts:
-                st.write("🟠", reason)
-            if not alerts:
-                st.write("🟢 No cases waiting for review")
+    with right.container(key="card_alerts"):
+        st.subheader("Recent alerts")
+        alerts = run("SELECT reason FROM verification_records WHERE "
+                     "review_status = 'Pending' ORDER BY verification_id "
+                     "DESC LIMIT 5")
+        for (reason,) in alerts:
+            st.write("🟠", reason)
+        if not alerts:
+            st.write("🟢 No cases waiting for review")
 
 
 @st.cache_resource
@@ -238,7 +241,7 @@ def live_verification():
 # Screen 4
 def visitors():
     header("Visitor Registration", "Register visitors and record visit purpose")
-    left, right = st.columns([3, 2])
+    right, left = st.columns([2, 3])
     with left.form("visitor_form"):
         st.subheader("Visitor details")
         first, second = st.columns(2)
@@ -263,10 +266,10 @@ def visitors():
                           reason="Visitor awaiting approval",
                           when=f"{visit} {now()[11:]}")
                 st.success("Registration saved. Approve it in Manual Review.")
-    with right.container(border=True):
+    with right.container(key="card_pass"):
         st.subheader("Visitor pass preview")
         st.markdown(
-            '<div class="card" style="border-left-color:#2563eb">CAMPUS VISITOR'
+            '<div class="card">Campus visitor'
             f'<p>Visitor: {html.escape(name or "Sample Name")}<br>'
             f'Host: {html.escape(host or "Admin Office")}</p>'
             '<span>Status: Awaiting approval</span></div>',
@@ -295,13 +298,13 @@ def manual_review():
     if not cases:
         st.success("The review queue is empty.")
         return
-    left, right = st.columns(2)
-    with left.container(border=True, height=460):
+    left, right = st.columns([2, 3])
+    with left.container(key="card_queue", height=520):
         st.subheader("Review queue")
         chosen = st.radio("Open cases", cases, label_visibility="collapsed",
                           format_func=lambda c: f"Case #MR-{c[0]:03d}: {c[3]}")
     verification_id, person_id, person_type, reason, when, photo = chosen
-    with right.container(border=True):
+    with right.container(key="card_case"):
         st.subheader("Case details")
         st.write(f"**MR-{verification_id:03d}** | :red[{reason}]")
         st.write(f"Type: {person_type}")
@@ -377,9 +380,6 @@ def entry_dialog(entry_id):
     entry_detail(entry_id)
 
 
-DECISION_COLOURS = {"Verified": "green", "Approved": "green",
-                    "Rejected": "red", "Pending": "orange",
-                    "Improper": "red"}
 SNAPSHOT_LABELS = {"Yes": ":green[Yes]", "Expired": ":gray[Expired]",
                    "-": ":gray[None]"}
 PAGE_SIZE = 15
@@ -390,7 +390,7 @@ COLUMN_WIDTHS = [2.3, 2, 2, 2.6, 1.5, 1.4, 1.2]
 def entry_records():
     header("Entry Records & Reports",
            "Searchable digital logs and administrative summaries")
-    with st.container(border=True):
+    with st.container(key="card_log"):
         st.subheader("Entry log")
         search = st.text_input("Search name / ID / date")
         shown = st.pills("Show decisions", DECISIONS,
@@ -426,8 +426,8 @@ def entry_records():
             for cell, name in zip(cells, ["Time", "Person / Visitor",
                                           "ID Reference", "Verification"]):
                 cell.write(row[name])
-            colour = DECISION_COLOURS.get(row["Decision"], "gray")
-            cells[4].markdown(f":{colour}[{row['Decision']}]")
+            cells[4].markdown(f'<span class="chip {row["Decision"]}">'
+                              f'{row["Decision"]}</span>', unsafe_allow_html=True)
             cells[5].markdown(SNAPSHOT_LABELS.get(row["Snapshot"], "-"))
             if cells[6].button("View", key=f"view_{row['ID']}"):
                 entry_dialog(int(row["ID"]))

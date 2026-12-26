@@ -25,23 +25,48 @@ def clean_old_snapshots():
 clean_old_snapshots()
 
 
-# Styling to match the blueprint
+# Look and layout: white surfaces, one blue accent, colour only for status
 st.markdown("""
 <style>
-section[data-testid="stSidebar"] {background:#172a4a;}
-section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] p {color:#dbe4f3;}
-section[data-testid="stSidebar"] button {background:transparent; border:0;
-    justify-content:flex-start;}
-section[data-testid="stSidebar"] button[kind="primary"],
-section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {background:#264a7a;}
-div[data-testid="stVerticalBlockBorderWrapper"], div[data-testid="stForm"] {
-    background:#fff; border-radius:12px;}
-.card {background:#fff; border:1px solid #dde4ee; border-left:6px solid;
-    border-radius:10px; padding:12px 16px; margin-bottom:8px;}
-.card b {display:block; font-size:2rem;}
-.card span {color:#64748b; font-size:.85rem;}
-.admin {float:right; background:#e5efff; color:#2563eb; font-weight:700;
-    padding:8px 20px; border-radius:8px;}
+@import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
+:root {--blue:#0b57d0; --tint:#d3e3fd; --ink:#1f1f1f; --muted:#5f6368;
+    --line:#e1e5ea; --green:#146c2e; --amber:#8a5000; --red:#b3261e;}
+html, body, .stApp, button, input, textarea, h1, h2, h3, p, label {
+    font-family:'Figtree', Arial, sans-serif !important;}
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] {display:none;}
+.block-container {max-width:1120px; padding-top:3.5rem;}
+h1 {font-size:2rem !important; font-weight:600 !important; padding-bottom:0 !important;}
+h3 {font-size:1.1rem !important; font-weight:600 !important;}
+.brand {font-size:1.35rem; font-weight:600; text-align:center; color:var(--ink);}
+.brand i {display:inline-block; width:.7rem; height:.7rem; border-radius:50%;
+    background:var(--blue); margin-right:.5rem;}
+.st-key-nav {flex-wrap:nowrap !important; overflow-x:auto; justify-content:safe center;
+    background:#fff; border:1px solid var(--line); border-radius:999px; padding:6px;}
+.st-key-nav > div {flex:0 0 auto; width:auto !important;}
+.stButton button, .stDownloadButton button, .stFormSubmitButton button {
+    border-radius:999px; font-weight:500; white-space:nowrap;}
+.st-key-nav button {border:0; background:transparent;}
+.st-key-nav button:hover {background:#eef1f6;}
+.st-key-nav button[kind="primary"],
+.st-key-nav button[data-testid="stBaseButton-primary"] {
+    background:var(--tint); color:#041e49;}
+[data-testid="stForm"], [class*="st-key-card"] {background:#fff;
+    border:1px solid var(--line); border-radius:24px; padding:20px 24px;}
+.tiles {display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
+    gap:12px; margin:8px 0;}
+.tile {border-radius:24px; padding:18px 22px; color:var(--ink);}
+.tile b {display:block; font-size:2.6rem; font-weight:600; line-height:1.1;}
+.tile small {color:var(--muted);}
+.split {display:flex; height:14px; border-radius:99px; overflow:hidden;
+    background:#e8ebf0; gap:2px; margin:4px 0 8px;}
+.chip {display:inline-block; padding:2px 12px; border-radius:99px;
+    font-size:.85rem; font-weight:600; background:#eef1f6; color:var(--muted);}
+.chip.Verified, .chip.Approved {background:#e6f4ea; color:var(--green);}
+.chip.Pending {background:#fef0d6; color:var(--amber);}
+.chip.Rejected, .chip.Improper {background:#fce8e6; color:var(--red);}
+.card {background:#fff; border:2px solid var(--tint); border-radius:24px;
+    padding:28px 20px; text-align:center; color:var(--blue); font-weight:600;}
+.card p {color:var(--ink); font-weight:400;} .card span {color:var(--amber);}
 </style>
 """, unsafe_allow_html=True)
 
@@ -70,14 +95,14 @@ def go_back():
     st.session_state.page = st.session_state.history.pop()
 
 
-# Sidebar navigation
-st.sidebar.header("CAMPUS\n\nENTRY SYSTEM")
-if st.session_state.history:
-    st.sidebar.button("← Back (Esc)", key="back", on_click=go_back)
-for name in PAGES:
-    st.sidebar.button(
-        name, on_click=open_page, args=(name,), use_container_width=True,
-        type="primary" if st.session_state.page == name else "secondary")
+# Top navigation
+st.markdown('<div class="brand"><i></i>Campus Entry</div>', unsafe_allow_html=True)
+with st.container(key="nav", horizontal=True, gap="small"):
+    if st.session_state.history:
+        st.button("← Back", key="back", on_click=go_back, help="Or press Esc")
+    for name in PAGES:
+        st.button(name, on_click=open_page, args=(name,),
+                  type="primary" if st.session_state.page == name else "secondary")
 
 PAGES[st.session_state.page]()
 
