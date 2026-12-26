@@ -16,10 +16,11 @@ CONF_VERIFIED = 0.70   # at or above this -> verified
 CONF_UNCLEAR = 0.40    # between the two -> unclear
 
 # Regions measured in face heights below the chin: (top, bottom, half width)
-REGIONS = {"upper": (0.5, 2.0, 0.8), "lower": (4.0, 5.5, 0.7)}
+REGIONS = {"upper": (0.4, 1.8, 0.8), "lower": (4.0, 5.5, 0.7)}
 
-# label: "Yes" | "Unclear" | "No"
-UniformResult = namedtuple("UniformResult", "label confidence")
+# label: "Uniform" | "Uncertain" | "Improper"
+# box: the shirt area (left, top, right, bottom), or None if not visible
+UniformResult = namedtuple("UniformResult", "label confidence box")
 
 
 def load_profile():
@@ -37,7 +38,7 @@ def _region(image, box, part):
     x1 = max(int(centre - half * width), 0)
     x2 = min(int(centre + half * width), image.shape[1])
     crop = image[y1:min(y2, image.shape[0]), x1:x2]
-    if crop.size == 0 or crop.shape[0] < max(20, 0.4 * (y2 - y1)):
+    if crop.size == 0 or crop.shape[0] < max(20, 0.3 * (y2 - y1)):
         return None
     return crop
 
@@ -47,12 +48,21 @@ def _score(crop, limits):
                        np.array(limits[0]), np.array(limits[1]))
     return min(1.0, float(mask.mean()) / 255 / 0.60)
 
+def _box(image, face_box):
+    """Where the shirt area sits in the picture, for drawing."""
+    left, top, right, bottom = face_box
+    start, end, half = REGIONS["upper"]
+    centre, width = (left + right) / 2, right - left
+    height = bottom - top
+    return (max(int(centre - half * width), 0), int(bottom + start * height),
+            min(int(centre + half * width), image.shape[1]),
+            min(int(bottom + end * height), image.shape[0]))
 
 def check(image, face_box):
     profile = load_profile()
     upper = _region(image, face_box, "upper")
     if upper is None:                      # shirt not visible
-        return UniformResult("Unclear", 0.0)
+        return UniformResult("Uncertain", 0.0, None)
     confidence = _score(upper, profile["upper"])
     lower = _region(image, face_box, "lower")
     if lower is not None and "lower" in profile:
@@ -60,9 +70,9 @@ def check(image, face_box):
         confidence = 0.7 * confidence + 0.3 * lower_score
         if lower_score < 0.5:              # wrong trousers cannot pass
             confidence = min(confidence, CONF_VERIFIED - 0.01)
-    label = ("Yes" if confidence >= CONF_VERIFIED else
-             "Unclear" if confidence >= CONF_UNCLEAR else "No")
-    return UniformResult(label, round(confidence, 2))
+    label = ("Uniform" if confidence >= CONF_VERIFIED else
+             "Uncertain" if confidence >= CONF_UNCLEAR else "Improper")
+    return UniformResult(label, round(confidence, 2), _box(image, face_box))
 
 
 def _sample_pixels(image, faces):
