@@ -27,7 +27,9 @@ GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
 STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
 SNAPSHOT_WIDTH = 960         # saved snapshots are shrunk to this width
 
-Note = namedtuple("Note", "box label state")
+Note = namedtuple("Note", "box label state uniform", defaults=(None,))
+UNIFORM_COLOURS = {"Uniform": (0, 170, 0), "Uncertain": (0, 200, 255),
+                   "Improper": (0, 0, 230)}
 
 # BGR colours for the on-screen boxes
 COLOURS = {"analysing": (0, 200, 255), "verified": (0, 170, 0),
@@ -110,7 +112,7 @@ def _overlap(a, b):
 class EntryAnalyser:
     def __init__(self, engine, match_distance=fe.MATCH_DISTANCE,
                  uncertain_distance=fe.UNCERTAIN_DISTANCE,
-                 confirm_frames=3, decide_frames=6,
+                 confirm_frames=3, decide_frames=8,
                  person_cooldown=60, review_cooldown=60,
                  check_uniform=True):
         self.engine = engine
@@ -125,6 +127,7 @@ class EntryAnalyser:
         self.gallery = fe.Gallery()
         self._gallery_time = 0.0
         self.last_logged = {}      # person -> time of last Verified entry
+        self.last_flagged = {}     # person -> time of last uniform case
         self.last_review = {}      # person -> time of last uncertain case
         self.recent_strangers = []  # (encoding, time)
 
@@ -150,10 +153,18 @@ class EntryAnalyser:
             used.add(track.id)
             track.box, track.last_seen = face.box, now
 
+            # the body is checked on every frame, for everyone in view
+            uniform = (uniform_check.check(frame, face.box)
+                       if self.check_uniform else None)
+         
             if not track.done:
-                self._observe(track, face, frame)
+                self._observe(track, face, frame, uniform)
                 self._decide(track, now)
-            notes.append(Note(track.box, track.label, track.state))
+            elif (track.state == "uniform" and uniform
+                    and uniform.label == "Uniform"):
+                track.uniforms.append(uniform)     # now dressed correctly
+                self._verified(track, track.person, now)
+            notes.append(Note(track.box, track.label, track.state, uniform))
 
         self.tracks = [t for t in self.tracks
                        if now - t.last_seen < TRACK_TIMEOUT]
@@ -175,13 +186,13 @@ class EntryAnalyser:
                 best, best_score = track, score
         return best
 
-    def _observe(self, track, face, frame):
+    def _observe(self, track, face, frame, uniform):
         result = self.gallery.match(face.encoding, self.match_distance,
                                     self.uncertain_distance)
         track.results = (track.results + [result])[-15:]
         track.encodings.append(face.encoding)
-        if self.check_uniform:
-            track.uniforms.append(uniform_check.check(frame, face.box))
+        if uniform:
+            track.uniforms.append(uniform)
 
         # keep the sharpest frame for the snapshot
         left, top, right, bottom = face.box
@@ -198,8 +209,19 @@ class EntryAnalyser:
         votes = Counter(r.person for r in track.results if r.status == "match")
         if votes:
             person, count = votes.most_common(1)[0]
-            if count >= self.confirm_frames and count * 2 > len(track.results):
+                     latest = track.uniforms[-1].label if track.uniforms else None
+            dressed = (self.check_uniform and person[0] == "Student"
+                       and latest == "Uniform")
+            # in uniform: accept on the first face match, without waiting
+            if dressed and track.results[-1].person == person \
+                    and track.results[-1].status == "match":
                 self._verified(track, person, now)
+                return
+            if count >= self.confirm_frames and count * 2 > len(track.results):
+                waiting = (self.check_uniform and person[0] == "Student"
+                           and len(track.results) < self.decide_frames)
+                if not waiting:        # give a student time to show the shirt
+                    self._verified(track, person, now)
                 return
         if len(track.results) >= self.decide_frames:
             self._needs_review(track, now)
@@ -207,23 +229,28 @@ class EntryAnalyser:
     def _verified(self, track, person, now):
         person_type, person_id, name = person
         track.done, track.state, track.label = True, "verified", name
-        if now - self.last_logged.get(person, -1e9) < self.person_cooldown:
-            return                       # already logged a moment ago
-        self.last_logged[person] = now
+        track.person = person
         distance = min(r.distance for r in track.results
                        if r.status == "match" and r.person == person)
         status, reason, uniform = "Verified", "", "-"
-        if person_type == "Student" and track.uniforms:
-            # the middle result, so one bad frame does not decide
-            ranked = sorted(track.uniforms, key=lambda u: u.confidence)
-            result = ranked[len(ranked) // 2]
-            uniform = result.label
-            if uniform != "Yes":
+        if person_type == "Student" and self.check_uniform and track.uniforms:
+            uniform = track.uniforms[-1].label
+            if uniform != "Uniform":
+                # the middle of the recent results, so one bad frame
+                # does not decide
+                ranked = sorted(track.uniforms[-8:], key=lambda u: u.confidence)
+                uniform = ranked[len(ranked) // 2].label
+                if uniform == "Uniform":
+                    uniform = "Uncertain"
                 status = "Pending"
-                reason = ("Uniform check unclear" if uniform == "Unclear"
-                          else "Uniform not detected")
+                reason = f"Uniform {uniform.lower()}"
                 track.state = "uniform"
-                track.label = f"{name} - check uniform"
+                track.label = f"{name} - sent to staff"
+        # a flagged attempt must not block a later correct one
+        log = self.last_logged if status == "Verified" else self.last_flagged
+        if now - log.get(person, -1e9) < self.person_cooldown:
+            return                       # already logged a moment ago
+        log[person] = now
         lines = [name, f"ID: {person_id} ({person_type})",
                  f"Match distance: {distance:.2f}", "Matches enrolled face",
                  f"Uniform: {uniform}",
@@ -299,7 +326,9 @@ class EntryAnalyser:
 
 def draw_notes(image, notes):
     """Draw boxes and labels on a BGR frame (in place)."""
-    for box, label, state in notes:
+    for box, label, state, uniform in notes:
+        if uniform:
+            _draw_uniform(image, box, uniform)
         left, top, right, bottom = box
         colour = COLOURS[state]
         cv2.rectangle(image, (left, top), (right, bottom), colour, 2)
@@ -311,6 +340,20 @@ def draw_notes(image, notes):
                     0.6, (255, 255, 255), 2)
     return image
 
+
+
+def _draw_uniform(image, face_box, uniform):
+    """Box the body and say what the uniform check sees."""
+    colour = UNIFORM_COLOURS[uniform.label]
+    if uniform.box:
+        left, top, right, bottom = uniform.box
+        cv2.rectangle(image, (left, top), (right, bottom), colour, 2)
+        text = f"{uniform.label.upper()} {uniform.confidence:.0%}"
+        y = max(bottom - 10, 20)
+    else:
+        left, text = face_box[0], "UNCERTAIN - show your chest"
+        y = min(face_box[3] + 24, image.shape[0] - 8)
+    cv2.putText(image, text, (left + 4, y), FONT, 0.7, colour, 2)
 
 class CameraProcessor(VideoProcessorBase):
     """Used by streamlit-webrtc: shows video smoothly while a background
