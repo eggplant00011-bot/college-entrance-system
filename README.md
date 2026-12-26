@@ -2,6 +2,9 @@
 
 Streamlit prototype with an automatic entrance camera.
 
+## Streamlit
+    https://college-entrance-system-s2mfelpvfxwehxeybjukxc.streamlit.app/
+
 ## Run
     pip install -r requirements.txt
     streamlit run app.py
