@@ -308,10 +308,12 @@ class EntryAnalyser:
                 uniform = ranked[len(ranked) // 2].label
                 if uniform == "Uniform":
                     uniform = "Uncertain"
-                status = "Pending"
+                # improper is logged as such; uncertain goes to staff
+                status = "Improper" if uniform == "Improper" else "Pending"
                 reason = f"Uniform {uniform.lower()}"
                 track.state = "uniform"
-                track.label = f"{name} - sent to staff"
+                track.label = (f"{name} - logged improper" if status == "Improper"
+                               else f"{name} - sent to staff")
         # a flagged attempt must not block a later correct one
         log = self.last_logged if status == "Verified" else self.last_flagged
         if now - log.get(person, -1e9) < self.person_cooldown:

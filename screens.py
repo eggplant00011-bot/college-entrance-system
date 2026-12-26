@@ -217,12 +217,21 @@ def live_verification():
                     run("UPDATE verification_records SET uniform_status = ? "
                         "WHERE verification_id = ?", (result, verification_id))
                     if result != "Uniform":
-                        run("UPDATE verification_records SET review_status = "
-                            "'Pending', reason = ? "
-                            "WHERE verification_id = ?",
-                            (f"Uniform {result.lower()}", verification_id))
-                        run("UPDATE entry_records SET entry_status = 'Pending' "
-                            "WHERE entry_id = ?", (entry_id,))
+                        status = ("Improper" if result == "Improper"
+                                  else "Pending")
+                        # never close a case that is open for a face problem
+                        state = run("SELECT review_status, reason FROM "
+                                    "verification_records WHERE "
+                                    "verification_id = ?", (verification_id,))[0]
+                        if (state[0] != "Pending"
+                                or str(state[1]).startswith("Uniform")):
+                            run("UPDATE verification_records SET "
+                                "review_status = ?, reason = ? "
+                                "WHERE verification_id = ?",
+                                (status, f"Uniform {result.lower()}",
+                                 verification_id))
+                            run("UPDATE entry_records SET entry_status = ? "
+                                "WHERE entry_id = ?", (status, entry_id))
                     st.success(f"Uniform check saved: {result}")
 
 
@@ -309,7 +318,7 @@ def manual_review():
         st.caption("Decision and reviewer details are recorded.")
 
 
-DECISIONS = ["Verified", "Approved", "Rejected", "Pending"]
+DECISIONS = ["Verified", "Approved", "Rejected", "Pending", "Improper"]
 
 
 def entry_log():
@@ -369,7 +378,8 @@ def entry_dialog(entry_id):
 
 
 DECISION_COLOURS = {"Verified": "green", "Approved": "green",
-                    "Rejected": "red", "Pending": "orange"}
+                    "Rejected": "red", "Pending": "orange",
+                    "Improper": "red"}
 SNAPSHOT_LABELS = {"Yes": ":green[Yes]", "Expired": ":gray[Expired]",
                    "-": ":gray[None]"}
 PAGE_SIZE = 15
