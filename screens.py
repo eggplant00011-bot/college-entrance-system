@@ -392,10 +392,9 @@ def entry_records():
            "Searchable digital logs and administrative summaries")
     with st.container(border=True):
         st.subheader("Entry log")
-        first, second = st.columns([3, 2])
-        search = first.text_input("Search name / ID / date")
-        shown = second.pills("Show decisions", DECISIONS,
-                             selection_mode="multi")
+        search = st.text_input("Search name / ID / date")
+        shown = st.pills("Show decisions", DECISIONS,
+                         selection_mode="multi")
         data = entry_log()
         if shown:                      # nothing selected = show everything
             data = data[data["Decision"].isin(shown)]
