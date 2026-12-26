@@ -216,10 +216,11 @@ def live_verification():
                     entry_id, verification_id = rows[0]
                     run("UPDATE verification_records SET uniform_status = ? "
                         "WHERE verification_id = ?", (result, verification_id))
-                    if result != "Yes":
+                    if result != "Uniform":
                         run("UPDATE verification_records SET review_status = "
-                            "'Pending', reason = 'Uniform check unclear' "
-                            "WHERE verification_id = ?", (verification_id,))
+                            "'Pending', reason = ? "
+                            "WHERE verification_id = ?",
+                            (f"Uniform {result.lower()}", verification_id))
                         run("UPDATE entry_records SET entry_status = 'Pending' "
                             "WHERE entry_id = ?", (entry_id,))
                     st.success(f"Uniform check saved: {result}")
