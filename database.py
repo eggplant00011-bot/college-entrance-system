@@ -81,7 +81,7 @@ def create_tables():
 # Save one verification and its entry record together
 def add_entry(person_type, person_id, name, method, status,
               face="-", id_status="-", reason="", when=None, photo="",
-              distance=None):
+              distance=None, uniform="-"):
     when = when or now()
     connection = connect_db()
     with connection:
@@ -90,7 +90,7 @@ def add_entry(person_type, person_id, name, method, status,
             face_status, id_status, uniform_status, review_status,
             verification_date, reason, photo_path, match_distance)
             VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (person_type, person_id, face, id_status, "-", status, when,
+            (person_type, person_id, face, id_status, uniform, status, when,
              reason, photo, distance))
         connection.execute("""
             INSERT INTO entry_records (person_type, person_id, entry_time,
