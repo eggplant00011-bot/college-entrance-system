@@ -27,8 +27,9 @@ TRACK_TIMEOUT = 4.0          # seconds without seeing a face before its track en
 GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
 STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
 SNAPSHOT_WIDTH = 1280        # saved snapshots are shrunk to this width
-SNAP_SECONDS = 1.0           # how often a photo is taken for scanning
-QUEUE_SIZE = 15              # photos waiting; the oldest is dropped first
+SNAP_SECONDS = 0.4           # how often a photo is taken for scanning
+QUEUE_SIZE = 60              # photos waiting; the oldest is dropped first
+MOTION_FRACTION = 0.04       # this much change means someone is moving
 SURE_FACE_PIXELS = 48        # smaller faces are never accepted automatically
 
 Note = namedtuple("Note", "box label state uniform", defaults=(None,))
@@ -137,6 +138,9 @@ class EntryAnalyser:
         self.recent_strangers = []  # (encoding, time)
         self.bodies = []           # uniforms seen without a face
         self.last_body = -1e9
+        self.previous = None       # last photo, small and grey
+        self.motion = None         # [start, last moved, amount, photo, seen]
+        self.zoom = True           # search enlarged sections too
 
     @property
     def enrolled(self):
@@ -150,7 +154,10 @@ class EntryAnalyser:
         # two separate searches: one for uniforms, one for faces
         shirts = (uniform_check.find_uniforms(frame)
                   if self.check_uniform else [])
-        faces = self.engine.analyse_zoomed(frame)
+        faces = self.engine.analyse(frame)
+        if not faces and self.zoom:      # slow search only when needed
+            faces = self.engine.analyse_zoomed(frame)
+        self._watch_motion(frame, bool(faces or shirts), now)
         self.tracks = [t for t in self.tracks
                        if not (t.done and now - t.started >= RESCAN_SECONDS)]
 
@@ -194,6 +201,37 @@ class EntryAnalyser:
         notes += self._uniform_only(frame, alone, now)
         return notes
 
+    def _watch_motion(self, frame, seen, now):
+        """Keep photo proof of anyone who passes without being recognised."""
+        small = cv2.GaussianBlur(cv2.cvtColor(
+            cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        previous, self.previous = self.previous, small
+        if previous is None:
+            return
+        amount = float((cv2.absdiff(small, previous) > 25).mean())
+        if amount >= MOTION_FRACTION:
+            if self.motion is None:
+                self.motion = [now, now, 0.0, None, False]
+            self.motion[1] = now
+            if amount > self.motion[2]:
+                self.motion[2], self.motion[3] = amount, frame.copy()
+        if self.motion is None:
+            return
+        self.motion[4] = self.motion[4] or seen
+        start, moved, _, photo, was_seen = self.motion
+        if now - moved < 2 and now - start < 10:
+            return                        # still passing
+        self.motion = None
+        if was_seen:
+            return                        # already handled by face or uniform
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(start))
+        height, width = photo.shape[:2]
+        path = self._save_body(photo, (0, 0, width - 1, height - 1), stamp)
+        database.add_entry(
+            "Unknown", f"MOVE-{stamp}", "Unidentified passer-by",
+            "Auto camera (review)", "Pending", face="Not seen",
+            reason="Movement, no face or uniform recognised", photo=path)
+
     def _uniform_only(self, frame, shirts, now):
         """A uniform with no face: after a few sightings, ask staff."""
         notes = []
@@ -207,7 +245,7 @@ class EntryAnalyser:
             body[0], body[1], body[2] = shirt, body[1] + 1, now
             notes.append(Note(shirt, "Uniform - face not seen", "far"))
             if body[1] == 2 and \
-                    now - self.last_body >= self.review_cooldown:
+                    now - self.last_body >= 10:
                 self.last_body = now
                 stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
                 photo = self._save_body(frame, shirt, stamp)
@@ -445,7 +483,8 @@ class CameraProcessor(VideoProcessorBase):
         with self._lock:
             if now - self._last_snap >= SNAP_SECONDS:
                 self._last_snap = now
-                self._queue.append((now, image.copy()))
+                self._queue.append((now, cv2.imencode(
+                    ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])[1]))
             notes = list(self._notes)
             waiting = len(self._queue)
         draw_notes(image, notes)
@@ -459,11 +498,15 @@ class CameraProcessor(VideoProcessorBase):
         while not self._stop.is_set():
             with self._lock:
                 item = self._queue.popleft() if self._queue else None
+                backlog = len(self._queue)
             if item is None:
                 time.sleep(0.03)
                 continue
             try:
-                notes = self.analyser.analyse(item[1], now=item[0])
+                # skip the slow zoom while photos are piling up
+                self.analyser.zoom = backlog <= 2
+                photo = cv2.imdecode(item[1], cv2.IMREAD_COLOR)
+                notes = self.analyser.analyse(photo, now=item[0])
                 self.error = ""
             except Exception as problem:      # keep the camera running
                 notes, self.error = [], str(problem)
