@@ -41,7 +41,19 @@ def today():
 
 
 # Create all database tables
+def uniform_check_on():
+    """False only if staff switched the check off today."""
+    rows = run("SELECT value FROM settings WHERE key = 'uniform_off_date'")
+    return not rows or rows[0][0] != today()
+
+
+def set_uniform_check(on):
+    run("INSERT OR REPLACE INTO settings (key, value) VALUES "
+        "('uniform_off_date', ?)", ("" if on else today(),))
+
+
 def create_tables():
+    run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
     run("""CREATE TABLE IF NOT EXISTS students (
         student_id TEXT PRIMARY KEY, name TEXT NOT NULL,
         department TEXT, year TEXT, college_id TEXT UNIQUE)""")
