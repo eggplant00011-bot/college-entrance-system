@@ -39,7 +39,7 @@ def overview():
     verified = count("entry_status = 'Verified'")
     pending = count("entry_status = 'Pending'")
     visitors = count("person_type = 'Visitor'")
-    tiles = [("Today's entries", count("1"), "All records", "#d3e3fd"),
+    tiles = [("Today's entries", count("1"), "All records", "#e8e8ed"),
              ("Verified", verified, "Face and college ID", "#e6f4ea"),
              ("Waiting for review", pending, "Needs a staff decision", "#fef0d6"),
              ("Visitors", visitors, "Registered today", "#d5f0ee")]
@@ -68,19 +68,27 @@ def overview():
                    "WHERE entry_time LIKE ? GROUP BY 1 ORDER BY 1", (today() + "%",))
         if rows:
             st.bar_chart(table(rows, ["Hour", "Entries"]), x="Hour",
-                         y="Entries", color="#0b57d0")
+                         y="Entries", color="#424245")
         else:
             st.info("No entries yet today. Start the camera, or load sample "
                     "data from Settings.")
     with right.container(key="card_alerts"):
         st.subheader("Recent alerts")
-        alerts = run("SELECT reason FROM verification_records WHERE "
-                     "review_status = 'Pending' ORDER BY verification_id "
-                     "DESC LIMIT 5")
-        for (reason,) in alerts:
-            st.write("🟠", reason)
-        if not alerts:
-            st.write("🟢 No cases waiting for review")
+        alerts = run(
+            "SELECT v.reason, e.name, substr(e.entry_time, 12, 5) "
+            "FROM verification_records v LEFT JOIN entry_records e "
+            "ON e.verification_id = v.verification_id "
+            "WHERE v.review_status = 'Pending' "
+            "ORDER BY v.verification_id DESC LIMIT 5")
+        if alerts:
+            st.markdown("".join(
+                f'<div class="alert"><div><b>{html.escape(str(reason))}</b>'
+                f'<small>{html.escape(str(name or "Unknown person"))} · '
+                f'{when or ""}</small></div>'
+                '<div><span class="chip Pending">Review</span></div></div>'
+                for reason, name, when in alerts), unsafe_allow_html=True)
+        else:
+            st.caption("No cases waiting for review.")
 
 
 @st.cache_resource
