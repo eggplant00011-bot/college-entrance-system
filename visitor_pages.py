@@ -97,10 +97,10 @@ def status_tab():
     visitor_id, name, host, visit, status, left = found
     if left:
         st.info("This visit is complete.")
-    elif status == "Rejected":
-        st.error("This visit was not approved.")
-    elif status != "Approved":
+    elif status == "Pending":
         st.warning("Waiting for staff approval.")
+    elif status != "Approved":
+        st.error("This visit was not approved.")
     elif visit < today():
         st.info("This pass has expired.")
     else:

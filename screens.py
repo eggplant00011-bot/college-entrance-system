@@ -171,12 +171,23 @@ def live_verification():
     auto_camera_tab()
 
 
-def decide(verification_id, person_id, decision):
-    note = st.session_state.get(f"note_{verification_id}", "").strip()
-    if not note:
-        st.session_state.note_missing = verification_id
+# label shown to the reviewer -> status saved
+CHOICES = {"Approve": "Approved", "Reject": "Rejected", "Improper": "Improper",
+           "Unknown": "Unknown", "Other": "Other"}
+
+
+def decide(verification_id, person_id):
+    choice = st.session_state.get(f"choice_{verification_id}")
+    note = ""
+    if choice == "Other":
+        note = st.session_state.get(f"note_{verification_id}", "").strip()
+    if not choice or (choice == "Other" and not note):
+        st.session_state.review_error = (
+            verification_id,
+            "Type the reason first." if choice else "Choose a decision first.")
         return
-    st.session_state.pop("note_missing", None)
+    st.session_state.pop("review_error", None)
+    decision = CHOICES[choice]
     run("UPDATE verification_records SET review_status = ?, review_note = ? "
         "WHERE verification_id = ?", (decision, note, verification_id))
     run("UPDATE entry_records SET entry_status = ? WHERE verification_id = ?",
@@ -210,19 +221,20 @@ def manual_review():
         st.write(f"Recorded: {when}")
         if photo and os.path.exists(photo):
             st.image(photo, caption="Snapshot from the entrance camera")
-        st.text_input("Reason: ",
-                      key=f"note_{verification_id}")
-        if st.session_state.get("note_missing") == verification_id:
-            st.error("Enter a reason first.")
-        approve, reject = st.columns(2)
-        approve.button("Approve", on_click=decide, use_container_width=True,
-                       args=(verification_id, person_id, "Approved"))
-        reject.button("Reject", on_click=decide, use_container_width=True,
-                      args=(verification_id, person_id, "Rejected"))
-        st.caption("The decision and reason are recorded.")
+        choice = st.radio("Decision", list(CHOICES), index=None,
+                          horizontal=True, key=f"choice_{verification_id}")
+        if choice == "Other":
+            st.text_input("Reason: ", key=f"note_{verification_id}")
+        failed = st.session_state.get("review_error")
+        if failed and failed[0] == verification_id:
+            st.error(failed[1])
+        st.button("Submit", type="primary", on_click=decide,
+                  use_container_width=True, args=(verification_id, person_id))
+        st.caption("The decision is recorded.")
 
 
-DECISIONS = ["Verified", "Approved", "Rejected", "Pending", "Improper"]
+DECISIONS = ["Verified", "Approved", "Rejected", "Pending", "Improper",
+             "Unknown", "Other"]
 
 
 def entry_log():
