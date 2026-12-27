@@ -29,8 +29,8 @@ clean_old_snapshots()
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
-:root {--blue:#0b57d0; --tint:#d3e3fd; --ink:#1f1f1f; --muted:#5f6368;
-    --line:#e1e5ea; --green:#146c2e; --amber:#8a5000; --red:#b3261e;}
+:root {--blue:#1d1d1f; --tint:#1d1d1f; --ink:#1f1f1f; --muted:#5f6368;
+    --line:#e3e3e8; --green:#146c2e; --amber:#8a5000; --red:#b3261e;}
 html, body, .stApp, button, input, textarea, h1, h2, h3, p, label {
     font-family:'Figtree', Arial, sans-serif !important;}
 [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] {display:none;}
@@ -40,18 +40,23 @@ html, body, .stApp, button, input, textarea, h1, h2, h3, p, label {
 h1 {font-size:2rem !important; font-weight:600 !important; padding-bottom:0 !important;}
 h3 {font-size:1.1rem !important; font-weight:600 !important;}
 .brand {font-size:1.35rem; font-weight:600; text-align:center; color:var(--ink);}
-.brand i {display:inline-block; width:.7rem; height:.7rem; border-radius:50%;
-    background:var(--blue); margin-right:.5rem;}
 .st-key-nav {flex-wrap:nowrap !important; overflow-x:auto; justify-content:safe center;
     background:#fff; border:1px solid var(--line); border-radius:999px; padding:6px;}
 .st-key-nav > div {flex:0 0 auto; width:auto !important;}
 .stButton button, .stDownloadButton button, .stFormSubmitButton button {
     border-radius:999px; font-weight:500; white-space:nowrap;}
 .st-key-nav button {border:0; background:transparent;}
-.st-key-nav button:hover {background:#eef1f6;}
+.st-key-nav button:hover {background:#ececf0;}
 .st-key-nav button[kind="primary"],
 .st-key-nav button[data-testid="stBaseButton-primary"] {
-    background:var(--tint); color:#041e49;}
+    background:var(--tint); color:#ffffff;}
+.st-key-nav button[kind="primary"] p,
+.st-key-nav button[data-testid="stBaseButton-primary"] p {color:#ffffff;}
+[data-testid="stVegaLiteChart"] {pointer-events:none;}
+.alert {display:flex; justify-content:space-between; gap:12px; padding:11px 0;
+    border-bottom:1px solid var(--line);}
+.alert:last-child {border-bottom:0;}
+.alert b {display:block; font-weight:600;} .alert small {color:var(--muted);}
 [data-testid="stForm"], [class*="st-key-card"] {background:#fff;
     border:1px solid var(--line); border-radius:24px; padding:20px 24px;}
 .tiles {display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
@@ -62,7 +67,7 @@ h3 {font-size:1.1rem !important; font-weight:600 !important;}
 .split {display:flex; height:14px; border-radius:99px; overflow:hidden;
     background:#e8ebf0; gap:2px; margin:4px 0 8px;}
 .chip {display:inline-block; padding:2px 12px; border-radius:99px;
-    font-size:.85rem; font-weight:600; background:#eef1f6; color:var(--muted);}
+    font-size:.85rem; font-weight:600; background:#ececf0; color:var(--muted);}
 .chip.Verified, .chip.Approved {background:#e6f4ea; color:var(--green);}
 .chip.Pending {background:#fef0d6; color:var(--amber);}
 .chip.Rejected, .chip.Improper {background:#fce8e6; color:var(--red);}
@@ -90,7 +95,7 @@ def open_page(name):
 
 
 # Top navigation
-st.markdown('<div class="brand"><i></i>Campus Entry</div>', unsafe_allow_html=True)
+st.markdown('<div class="brand">Campus Entry</div>', unsafe_allow_html=True)
 with st.container(key="nav", horizontal=True, gap="small"):
     for name in PAGES:
         st.button(name, on_click=open_page, args=(name,),
