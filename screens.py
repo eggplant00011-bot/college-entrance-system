@@ -1,6 +1,5 @@
 import html
 import os
-from datetime import date
 
 import cv2
 import numpy as np
@@ -13,7 +12,7 @@ import backup
 import uniform_check
 from auto_camera import CameraProcessor
 from database import (RETENTION_DAYS, add_entry, clear_faces, face_count,
-                      find_person, load_sample_data, now, purge_old_captures,
+                      find_person, load_sample_data, purge_old_captures,
                       remove_sample_data, run, save_face, today)
 from face_engine import FaceEngine
 
@@ -168,45 +167,6 @@ def live_verification():
     header("Live Verification",
            "Automatic face recognition with college ID records")
     auto_camera_tab()
-
-
-# Screen 4
-def visitors():
-    header("Visitor Registration", "Register visitors and record visit purpose")
-    right, left = st.columns([2, 3])
-    with left.form("visitor_form"):
-        st.subheader("Visitor details")
-        first, second = st.columns(2)
-        name = first.text_input("Full name")
-        contact = second.text_input("Contact number")
-        host = first.text_input("Person to meet (staff or department)")
-        purpose = second.text_input("Purpose of visit")
-        visit = first.date_input("Visit date", min_value=date.today(),
-                                 format="DD/MM/YYYY")
-        reference = second.text_input("Visitor ID reference (optional)")
-        saved = st.form_submit_button("Save registration", type="primary")
-        if saved:
-            if not all([name.strip(), contact.strip(), host.strip(), purpose.strip()]):
-                st.error("Fill in name, contact, person to meet and purpose.")
-            else:
-                run("INSERT INTO visitors (name, purpose, person_to_meet, "
-                    "visit_date, contact, id_reference) VALUES (?,?,?,?,?,?)",
-                    (name, purpose, host, str(visit), contact, reference))
-                visitor_id = run("SELECT MAX(visitor_id) FROM visitors")[0][0]
-                add_entry("Visitor", f"VIS-{visitor_id:04d}", name,
-                          "Visitor registration", "Pending",
-                          reason="Visitor awaiting approval",
-                          when=f"{visit} {now()[11:]}")
-                st.success("Registration saved. Approve it in Manual Review.")
-    with right.container(key="card_pass"):
-        st.subheader("Visitor pass preview")
-        st.markdown(
-            '<div class="card">Campus visitor'
-            f'<p>Visitor: {html.escape(name or "Sample Name")}<br>'
-            f'Host: {html.escape(host or "Admin Office")}</p>'
-            '<span>Status: Awaiting approval</span></div>',
-            unsafe_allow_html=True)
-        st.caption("Approval is required before entry.")
 
 
 def decide(verification_id, person_id, decision):

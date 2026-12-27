@@ -9,6 +9,7 @@ import streamlit as st
 
 import auth
 import screens
+import visitor_pages
 from database import create_tables, purge_old_captures
 
 # Configure the webpage
@@ -81,35 +82,37 @@ h3 {font-size:1.1rem !important; font-weight:600 !important;}
 PAGES = {
     "Overview": screens.overview,
     "Live Verification": screens.live_verification,
-    "Visitors": screens.visitors,
+    "Visitors": visitor_pages.visitors,
     "Manual Review": screens.manual_review,
     "Entry Records & Reports": screens.entry_records,
     "Settings": screens.settings,
 }
 
 if "page" not in st.session_state:
-    st.session_state.page = "Live Verification"
+    st.session_state.page = "Overview"
 
 
 def open_page(name):
     st.session_state.page = name
 
 
-# Top navigation
-st.markdown('<div class="brand">Campus Entry</div>', unsafe_allow_html=True)
-with st.container(key="nav", horizontal=True, gap="small"):
-    for name in PAGES:
-        st.button(name, on_click=open_page, args=(name,),
-                  type="primary" if st.session_state.page == name else "secondary")
-
-# Only the entrance screen and visitor form are open to everyone
-if st.session_state.page in auth.PUBLIC_PAGES or auth.is_admin():
-    PAGES[st.session_state.page]()
+# The login screen stands alone; the entrance and visitor pages stay public
+if not auth.is_admin() and st.session_state.page not in auth.PUBLIC_PAGES:
+    auth.login_page(open_page)
 else:
-    auth.login_form()
-
-if auth.is_admin():
-    st.button("Log out", on_click=auth.logout)
+    # Top navigation
+    st.markdown('<div class="brand">Campus Entry</div>', unsafe_allow_html=True)
+    names = list(PAGES) if auth.is_admin() else auth.PUBLIC_PAGES
+    with st.container(key="nav", horizontal=True, gap="small"):
+        for name in names:
+            st.button(name, on_click=open_page, args=(name,),
+                      type="primary" if st.session_state.page == name
+                      else "secondary")
+        if not auth.is_admin():
+            st.button("Staff login", on_click=open_page, args=("Overview",))
+    PAGES[st.session_state.page]()
+    if auth.is_admin():
+        st.button("Log out", on_click=auth.logout)
 
 # Drag to scroll (with a glide) and Esc to go back
 st.html("""
