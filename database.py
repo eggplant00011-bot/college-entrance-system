@@ -69,7 +69,7 @@ def create_tables():
         "visitors": ["contact TEXT", "id_reference TEXT", "check_in TEXT",
                      "check_out TEXT"],
         "verification_records": ["reason TEXT", "reviewer TEXT", "photo_path TEXT",
-                                 "match_distance REAL"],
+                                 "match_distance REAL", "review_note TEXT"],
         "entry_records": ["name TEXT", "method TEXT", "verification_id INTEGER"],
     }
     for table, columns in extra.items():

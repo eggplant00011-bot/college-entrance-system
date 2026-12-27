@@ -172,9 +172,13 @@ def live_verification():
 
 
 def decide(verification_id, person_id, decision):
-    reviewer = st.session_state.get("reviewer", "").strip() or "Admin"
-    run("UPDATE verification_records SET review_status = ?, reviewer = ? "
-        "WHERE verification_id = ?", (decision, reviewer, verification_id))
+    note = st.session_state.get(f"note_{verification_id}", "").strip()
+    if not note:
+        st.session_state.note_missing = verification_id
+        return
+    st.session_state.pop("note_missing", None)
+    run("UPDATE verification_records SET review_status = ?, review_note = ? "
+        "WHERE verification_id = ?", (decision, note, verification_id))
     run("UPDATE entry_records SET entry_status = ? WHERE verification_id = ?",
         (decision, verification_id))
     if person_id.startswith("VIS-"):
@@ -206,13 +210,16 @@ def manual_review():
         st.write(f"Recorded: {when}")
         if photo and os.path.exists(photo):
             st.image(photo, caption="Snapshot from the entrance camera")
-        st.text_input("Reviewer name", key="reviewer")
+        st.text_input("Reason for approval or rejection",
+                      key=f"note_{verification_id}")
+        if st.session_state.get("note_missing") == verification_id:
+            st.error("Enter a reason first.")
         approve, reject = st.columns(2)
         approve.button("Approve", on_click=decide, use_container_width=True,
                        args=(verification_id, person_id, "Approved"))
         reject.button("Reject", on_click=decide, use_container_width=True,
                       args=(verification_id, person_id, "Rejected"))
-        st.caption("Decision and reviewer details are recorded.")
+        st.caption("The decision and reason are recorded.")
 
 
 DECISIONS = ["Verified", "Approved", "Rejected", "Pending", "Improper"]
@@ -233,7 +240,7 @@ def entry_detail(entry_id):
     rows = run(
         "SELECT e.entry_time, e.name, e.person_type, e.person_id, e.method, "
         "e.entry_status, v.face_status, v.id_status, v.uniform_status, "
-        "v.reason, v.reviewer, v.photo_path, v.match_distance "
+        "v.reason, v.review_note, v.photo_path, v.match_distance "
         "FROM entry_records e LEFT JOIN verification_records v "
         "ON v.verification_id = e.verification_id WHERE e.entry_id = ?",
         (entry_id,))
@@ -241,7 +248,7 @@ def entry_detail(entry_id):
         st.info("Entry not found.")
         return
     (when, name, person_type, person_id, method, status, face, id_status,
-     uniform, reason, reviewer, photo, distance) = rows[0]
+     uniform, reason, review_note, photo, distance) = rows[0]
     fields = [
         ("Time", when), ("Name", name), ("Type", person_type),
         ("ID reference", person_id), ("Method", method),
@@ -249,7 +256,7 @@ def entry_detail(entry_id):
         ("Uniform check", uniform), ("Note", reason),
         ("Match distance (lower = closer)",
          f"{distance:.2f}" if distance is not None else None),
-        ("Reviewed by", reviewer)]
+        ("Decision reason", review_note)]
     details = pd.DataFrame({"Field": [f for f, _ in fields],
                             "Value": [str(v) if v not in (None, "") else "-"
                                       for _, v in fields]})
