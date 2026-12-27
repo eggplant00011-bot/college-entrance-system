@@ -27,7 +27,7 @@ TRACK_TIMEOUT = 4.0          # seconds without seeing a face before its track en
 GALLERY_REFRESH = 10         # seconds between reloads of enrolled faces
 STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
 SNAPSHOT_WIDTH = 1280        # saved snapshots are shrunk to this width
-SNAP_SECONDS = 0.4           # how often a photo is taken for scanning
+SNAP_SECONDS = 0.25           # how often a photo is taken for scanning
 QUEUE_SIZE = 60              # photos waiting; the oldest is dropped first
 MOTION_FRACTION = 0.04       # this much change means someone is moving
 SURE_FACE_PIXELS = 48        # smaller faces are never accepted automatically
@@ -138,6 +138,7 @@ class EntryAnalyser:
         self.recent_strangers = []  # (encoding, time)
         self.bodies = []           # uniforms seen without a face
         self.last_body = -1e9
+        self.last_seen_person = -1e9
         self.previous = None       # last photo, small and grey
         self.motion = None         # [start, last moved, amount, photo, seen]
         self.zoom = True           # search enlarged sections too
@@ -206,6 +207,8 @@ class EntryAnalyser:
         small = cv2.GaussianBlur(cv2.cvtColor(
             cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY), (5, 5), 0)
         previous, self.previous = self.previous, small
+        if seen:
+            self.last_seen_person = now
         if previous is None:
             return
         amount = float((cv2.absdiff(small, previous) > 25).mean())
@@ -222,7 +225,8 @@ class EntryAnalyser:
         if now - moved < 2 and now - start < 10:
             return                        # still passing
         self.motion = None
-        if was_seen:
+        if was_seen or now - self.last_seen_person < 30 or \
+                _open_reason("Movement, no face or uniform recognised"):
             return                        # already handled by face or uniform
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(start))
         height, width = photo.shape[:2]
@@ -245,7 +249,8 @@ class EntryAnalyser:
             body[0], body[1], body[2] = shirt, body[1] + 1, now
             notes.append(Note(shirt, "Uniform - face not seen", "far"))
             if body[1] == 2 and \
-                    now - self.last_body >= 10:
+                    now - self.last_body >= 60 and \
+                    not _open_reason("Uniform seen, face not identified"):
                 self.last_body = now
                 stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
                 photo = self._save_body(frame, shirt, stamp)
@@ -357,6 +362,8 @@ class EntryAnalyser:
         if now - log.get(person, -1e9) < self.person_cooldown:
             return                       # already logged a moment ago
         log[person] = now
+        if status == "Pending" and _has_open_case(person_id):
+            return
         lines = [name, f"ID: {person_id} ({person_type})",
                  f"Match distance: {distance:.2f}", "Matches enrolled face",
                  f"Uniform: {uniform}",
@@ -377,18 +384,13 @@ class EntryAnalyser:
 
         if uncertain:
             track.state, track.label = "uncertain", "Uncertain - sent to staff"
-            person = closest.person
-            if now - self.last_review.get(person, -1e9) < self.review_cooldown:
+            person_id = closest.person[1]
+            if _has_open_case(person_id) or _logged_recently(person_id, now):
                 return
-            self.last_review[person] = now
         else:
             track.state, track.label = "stranger", "Unknown - sent to staff"
-            self.recent_strangers = [(e, t) for e, t in self.recent_strangers
-                                     if now - t < self.review_cooldown]
-            if any(np.linalg.norm(e - mean_encoding) < STRANGER_SAME_PERSON
-                   for e, _ in self.recent_strangers):
-                return                   # same stranger already sent
-            self.recent_strangers.append((mean_encoding, now))
+            if _same_open_stranger(track.encodings):
+                return
 
         when_text = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
         if uncertain:
@@ -419,6 +421,9 @@ class EntryAnalyser:
                 face="Not matched", id_status="Not found",
                 reason="Unknown person at entrance", photo=photo,
                 distance=closest.distance if closest else None)
+            newest = database.run(
+                "SELECT MAX(verification_id) FROM verification_records")[0][0]
+            OPEN_STRANGERS.append([newest, [mean_encoding]])
 
     def _save_snapshot(self, track, lines):
         os.makedirs(database.CAPTURE_DIR, exist_ok=True)
@@ -461,6 +466,44 @@ def _draw_uniform(image, face_box, uniform):
         y = min(face_box[3] + 24, image.shape[0] - 8)
     cv2.putText(image, text, (left + 4, y), FONT, 0.7, colour, 2)
 
+# Faces of unknown people whose case staff have not decided yet.
+# Kept outside the camera so that pressing STOP / START does not forget them.
+OPEN_STRANGERS = []            # [verification_id, [encodings]]
+
+
+def _has_open_case(person_id):
+    return bool(database.run(
+        "SELECT 1 FROM verification_records WHERE person_id = ? "
+        "AND review_status = 'Pending' LIMIT 1", (person_id,)))
+
+
+def _logged_recently(person_id, now, seconds=300):
+    since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - seconds))
+    return bool(database.run(
+        "SELECT 1 FROM entry_records WHERE person_id = ? "
+        "AND entry_time >= ? LIMIT 1", (person_id, since)))
+
+
+def _open_reason(reason):
+    return bool(database.run(
+        "SELECT 1 FROM verification_records WHERE reason = ? "
+        "AND review_status = 'Pending' LIMIT 1", (reason,)))
+
+
+def _same_open_stranger(encodings):
+    """True if this face already has an undecided case."""
+    mean = np.mean(encodings, axis=0)
+    for case in list(OPEN_STRANGERS):
+        if not database.run(
+                "SELECT 1 FROM verification_records WHERE verification_id = ? "
+                "AND review_status = 'Pending'", (case[0],)):
+            OPEN_STRANGERS.remove(case)        # staff have decided it
+        elif min(np.linalg.norm(e - mean) for e in case[1]) < STRANGER_SAME_PERSON:
+            case[1] = (case[1] + [mean])[-8:]  # learn another view of them
+            return True
+    return False
+
+
 class CameraProcessor(VideoProcessorBase):
     """Used by streamlit-webrtc: shows video smoothly while a background
     thread analyses the most recent frame."""
@@ -472,6 +515,8 @@ class CameraProcessor(VideoProcessorBase):
         self._lock = threading.Lock()
         self._queue = deque(maxlen=QUEUE_SIZE)
         self._last_snap = 0.0
+        self._last_kept = 0.0
+        self._thumb = None
         self.status = ""
         self._notes = []
         self._stop = threading.Event()
@@ -483,8 +528,15 @@ class CameraProcessor(VideoProcessorBase):
         with self._lock:
             if now - self._last_snap >= SNAP_SECONDS:
                 self._last_snap = now
-                self._queue.append((now, cv2.imencode(
-                    ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])[1]))
+                thumb = cv2.cvtColor(cv2.resize(image, (160, 90)),
+                                     cv2.COLOR_BGR2GRAY)
+                changed = (self._thumb is None or
+                           (cv2.absdiff(thumb, self._thumb) > 20).mean() > 0.01)
+                # a still picture is only re-checked every 1.5 seconds
+                if changed or now - self._last_kept >= 1.5:
+                    self._thumb, self._last_kept = thumb, now
+                    self._queue.append((now, cv2.imencode(
+                        ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])[1]))
             notes = list(self._notes)
             waiting = len(self._queue)
         draw_notes(image, notes)
