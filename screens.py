@@ -58,7 +58,7 @@ def overview():
         st.markdown('<div class="split">' + "".join(
             f'<span style="width:{v / total:.1%};background:{c}"></span>'
             for _, v, c in parts if v) + '</div>' + " &nbsp; ".join(
-            f'<span style="color:{c}">●</span> {n} {v}' for n, v, c in parts),
+            f'<span style="color:{c}">●</span> {n}' for n, v, c in parts),
             unsafe_allow_html=True)
 
     left, right = st.columns([2, 1])
