@@ -11,7 +11,8 @@ from misc import auth
 from misc import backup
 from uniform import uniform_check
 from face.auto_camera import CameraProcessor
-from misc.database import (RETENTION_DAYS, add_entry, clear_faces, face_count,
+from misc.database import (set_uniform_check, uniform_check_on,
+                           RETENTION_DAYS, add_entry, clear_faces, face_count,
                       find_person, load_sample_data, purge_old_captures,
                       remove_sample_data, run, save_face, today)
 from face.face_engine import FaceEngine
@@ -129,19 +130,22 @@ def auto_activity():
         st.caption("No automatic detections yet.")
 
 
+def save_uniform_choice():
+    set_uniform_check(st.session_state.check_uniform)
+
+
 def auto_camera_tab():
     st.write("The camera is analysed continuously. Known students and staff "
              "are logged automatically. Uncertain faces and strangers are "
              "photographed and sent to Manual Review. Keep this page open "
              "while the entrance is in use.")
     admin = auth.is_admin()
-    strictness, check_uniform = 0.50, True
     if admin:
-        strictness = st.slider(
-            "Match strictness (lower = stricter)", 0.35, 0.60, 0.50, 0.01,
-            help="A face closer than this to an enrolled person is a match. "
-                 "Faces within 0.10 above it are 'uncertain' and go to staff.")
-        check_uniform = st.checkbox("Check student uniform", value=True)
+        st.session_state.check_uniform = uniform_check_on()
+        st.checkbox("Check student uniform", key="check_uniform",
+                    on_change=save_uniform_choice,
+                    help="Untick on colour dress days. It turns back on "
+                         "the next day.")
     engine = get_engine()
     camera = webrtc_streamer(
         key="entrance-camera", mode=WebRtcMode.SENDRECV,
@@ -152,9 +156,6 @@ def auto_camera_tab():
         video_processor_factory=lambda: CameraProcessor(engine))
     if camera.video_processor:
         analyser = camera.video_processor.analyser
-        analyser.match_distance = strictness
-        analyser.uncertain_distance = strictness + 0.10
-        analyser.check_uniform = check_uniform
         if analyser.enrolled == 0:
             st.warning("No faces are enrolled yet, so every face will be "
                        "treated as a stranger. Enrol people in Settings.")
