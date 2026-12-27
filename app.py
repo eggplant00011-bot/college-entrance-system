@@ -34,6 +34,8 @@ st.markdown("""
 html, body, .stApp, button, input, textarea, h1, h2, h3, p, label {
     font-family:'Figtree', Arial, sans-serif !important;}
 [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] {display:none;}
+[data-testid="stHeaderActionElements"], [data-testid="InputInstructions"] {
+    display:none !important;}
 .block-container {max-width:1120px; padding-top:3.5rem;}
 h1 {font-size:2rem !important; font-weight:600 !important; padding-bottom:0 !important;}
 h3 {font-size:1.1rem !important; font-weight:600 !important;}
@@ -81,25 +83,15 @@ PAGES = {
 
 if "page" not in st.session_state:
     st.session_state.page = "Overview"
-if "history" not in st.session_state:
-    st.session_state.history = []
 
 
 def open_page(name):
-    if name != st.session_state.page:
-        st.session_state.history.append(st.session_state.page)
-        st.session_state.page = name
-
-
-def go_back():
-    st.session_state.page = st.session_state.history.pop()
+    st.session_state.page = name
 
 
 # Top navigation
 st.markdown('<div class="brand"><i></i>Campus Entry</div>', unsafe_allow_html=True)
 with st.container(key="nav", horizontal=True, gap="small"):
-    if st.session_state.history:
-        st.button("← Back", key="back", on_click=go_back, help="Or press Esc")
     for name in PAGES:
         st.button(name, on_click=open_page, args=(name,),
                   type="primary" if st.session_state.page == name else "secondary")
@@ -182,12 +174,37 @@ body.dragging, body.dragging * {cursor:grabbing !important;
   addEventListener('wheel', () => cancelAnimationFrame(glide), {passive: true});
   addEventListener('dragstart', e => e.preventDefault());
 
+  const fields = scope => [...scope.querySelectorAll(
+    'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"])' +
+    ':not([type="radio"]):not([disabled]), textarea')]
+    .filter(el => el.offsetParent !== null);
+
+  // Enter moves to the next box; in the last box of a form it saves
+  function advance(input) {
+    const form = input.closest('[data-testid="stForm"]');
+    const list = fields(form || document);
+    const next = list[list.indexOf(input) + 1];
+    if (next) { next.focus(); return; }
+    input.blur();
+    const save = form?.querySelector('[data-testid="stFormSubmitButton"] button');
+    if (save) setTimeout(() => save.click(), 150);
+  }
+
   addEventListener('keydown', e => {
-    // an open popup takes Esc first
-    if (e.key !== 'Escape' || e.repeat ||
-        document.querySelector('[role="dialog"], [data-baseweb="popover"]')) return;
-    if (e.target.matches('input, textarea')) { e.target.blur(); return; }
-    document.querySelector('.st-key-back button')?.click();
+    if (e.key === 'Escape') {        // close the open entry snapshot
+      document.querySelector('[role="dialog"] button[aria-label="Close"]')?.click();
+      return;
+    }
+    const input = e.target;
+    if (e.key !== 'Enter' || e.shiftKey || e.repeat || e.isComposing ||
+        !input.matches('input')) return;
+    if (input.getAttribute('aria-expanded') === 'true') {
+      setTimeout(() => advance(input), 150);   // let the list pick first
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    advance(input);
   }, true);
 })();
 </script>
