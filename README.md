@@ -18,7 +18,23 @@ The camera needs `localhost` or HTTPS, and a browser camera permission.
    - known person confirmed over several frames -> **Verified** entry logged automatically
    - uncertain face -> snapshot saved, case sent to **Manual Review**
    - stranger -> snapshot saved, case sent to **Manual Review**
-4. Staff approve or reject in **Manual Review**, where the snapshot is shown.
+4. Staff choose a decision in **Manual Review**, where the snapshot is shown.
 
 Final entry decisions for uncertain people and strangers always stay with staff.
-Snapshots are stored in `captures/`; delete them according to your privacy policy.
+Snapshots are stored in `captures/` and deleted automatically after the retention period.
+
+## Setup
+Admin pages need a password, set in the app's **Secrets** (never in GitHub):
+
+    [admin]
+    password = "..."
+
+The camera's TURN server settings go there too, under `[turn]`.
+
+## Folders
+| Folder | Contents |
+|---|---|
+| `core/` | Login, database, backup |
+| `vision/` | Camera, face recognition, uniform check |
+| `views/` | App pages and visitor flow |
+| `uniform_dataset/` | Uniform photos |
