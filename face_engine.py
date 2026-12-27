@@ -18,6 +18,9 @@ MATCH_DISTANCE = 0.50       # at or below this: confident match
 UNCERTAIN_DISTANCE = 0.60   # between the two limits: uncertain
 MIN_MARGIN = 0.04           # best person must beat the runner-up by this much
 DETECT_WIDTH = 1280         # wider search finds faces farther away
+ZOOM_MAX_PIXELS = 60       # zoom is only for far (small) faces
+CNN_WIDTH = 480            # picture width for the second, neural detector
+MIN_SCORE = 0.25           # detector confidence; weak guesses are ignored
 MIN_FACE_PIXELS = 24        # smaller faces are "too far" to judge
 
 Face = namedtuple("Face", "box encoding")            # box = (left, top, right, bottom)
@@ -31,6 +34,8 @@ class FaceEngine:
 
     def __init__(self):
         self._detector = dlib.get_frontal_face_detector()
+        self._neural = dlib.cnn_face_detection_model_v1(
+            models.cnn_face_detector_model_location())
         self._shapes = dlib.shape_predictor(
             models.pose_predictor_five_point_model_location())
         self._recognizer = dlib.face_recognition_model_v1(
@@ -40,7 +45,7 @@ class FaceEngine:
     def analyse_zoomed(self, bgr_image):
         """Also search four enlarged, overlapping parts of the picture,
         which finds faces too small to see in the whole view."""
-        faces = self.analyse(bgr_image)
+        faces = []               # used when the whole view shows nobody
         height, width = bgr_image.shape[:2]
         tile_w, tile_h = int(width * 0.6), int(height * 0.6)
         for x in (0, width - tile_w):
@@ -48,9 +53,14 @@ class FaceEngine:
                 tile = bgr_image[y:y + tile_h, x:x + tile_w]
                 tile = cv2.resize(tile, None, fx=1.6, fy=1.6,
                                   interpolation=cv2.INTER_CUBIC)
-                for face in self.analyse(tile, tile.shape[1]):
+                for face in self.analyse(tile, tile.shape[1], deep=False):
                     left, top, right, bottom = (int(v / 1.6) for v in face.box)
                     box = (left + x, top + y, right + x, bottom + y)
+                    cut_off = (left <= 2 or top <= 2 or
+                               right >= tile_w - 2 or bottom >= tile_h - 2)
+                    # a big "face" here is usually part of a close one
+                    if cut_off or right - left > ZOOM_MAX_PIXELS:
+                        continue
                     centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
                     if not any(f.box[0] <= centre[0] <= f.box[2] and
                                f.box[1] <= centre[1] <= f.box[3]
@@ -58,7 +68,7 @@ class FaceEngine:
                         faces.append(Face(box, face.encoding))
         return faces
 
-    def analyse(self, bgr_image, detect_width=DETECT_WIDTH):
+    def analyse(self, bgr_image, detect_width=DETECT_WIDTH, deep=True):
         """Find every face in a BGR image and return a list of Face."""
         height, width = bgr_image.shape[:2]
         scale = min(1.0, detect_width / width)
@@ -70,7 +80,18 @@ class FaceEngine:
             full = np.ascontiguousarray(
                 cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB))
             # upsampling once finds faces about half the size
-            for rect in self._detector(rgb, 1):
+            rects, scores, _ = self._detector.run(rgb, 1, 0.0)
+            rects = [r for r, sc in zip(rects, scores) if sc >= MIN_SCORE]
+            if not rects and deep:
+                # slower, but finds tilted, dim and very close faces
+                shrink = min(1.0, CNN_WIDTH / rgb.shape[1])
+                image = np.ascontiguousarray(
+                    cv2.resize(rgb, None, fx=shrink, fy=shrink))
+                rects = [dlib.rectangle(
+                    int(d.rect.left() / shrink), int(d.rect.top() / shrink),
+                    int(d.rect.right() / shrink), int(d.rect.bottom() / shrink))
+                    for d in self._neural(image, 0) if d.confidence >= 0.6]
+            for rect in rects:
                 # describe the face from the full-size picture: more detail
                 large = dlib.rectangle(
                     int(rect.left() / scale), int(rect.top() / scale),
