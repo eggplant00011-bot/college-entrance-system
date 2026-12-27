@@ -194,6 +194,8 @@ class EntryAnalyser:
     def _refresh_gallery(self, now):
         if now - self._gallery_time >= GALLERY_REFRESH:
             self.gallery = fe.Gallery(database.load_faces())
+            # staff can switch the uniform check off for the day
+            self.check_uniform = database.uniform_check_on()
             self._gallery_time = now
 
     def _find_track(self, box, used):
