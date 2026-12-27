@@ -42,7 +42,7 @@ def overview():
     tiles = [("Today's entries", count("1"), "All records", "#e8e8ed"),
              ("Verified", verified, "Face and college ID", "#e6f4ea"),
              ("Waiting for review", pending, "Needs a staff decision", "#fef0d6"),
-             ("Visitors", visitors, "Registered today", "#d5f0ee")]
+             ("Visitors", visitors, "Registered today", "#d3e3fd")]
     st.markdown('<div class="tiles">' + "".join(
         f'<div class="tile" style="background:{colour}">{label}<b>{value}</b>'
         f'<small>{note}</small></div>'
@@ -53,7 +53,7 @@ def overview():
         st.subheader("Verification status")
         parts = [("Verified", verified, "#1e8e3e"), ("Pending", pending, "#f9ab00"),
                  ("Improper", count("entry_status = 'Improper'"), "#d93025"),
-                 ("Visitor", visitors, "#00897b")]
+                 ("Visitor", visitors, "#1a73e8")]
         total = max(sum(p[1] for p in parts), 1)
         st.markdown('<div class="split">' + "".join(
             f'<span style="width:{v / total:.1%};background:{c}"></span>'
