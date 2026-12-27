@@ -210,7 +210,7 @@ def manual_review():
         st.write(f"Recorded: {when}")
         if photo and os.path.exists(photo):
             st.image(photo, caption="Snapshot from the entrance camera")
-        st.text_input("Reason for approval or rejection",
+        st.text_input("Reason: ",
                       key=f"note_{verification_id}")
         if st.session_state.get("note_missing") == verification_id:
             st.error("Enter a reason first.")
