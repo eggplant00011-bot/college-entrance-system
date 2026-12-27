@@ -94,7 +94,9 @@ def overview():
 
 @st.cache_resource
 def get_engine():
-    return FaceEngine()
+    engine = FaceEngine()
+    uniform_check.use_dataset(engine.analyse)
+    return engine
 
 
 def rtc_config():
@@ -334,10 +336,11 @@ def entry_records():
 
 def settings():
     header("Settings", "Register people and manage sample data")
-    (student_tab, staff_tab, face_tab, uniform_tab, privacy_tab,
+    st.button("Log out", on_click=auth.logout)
+    (student_tab, staff_tab, face_tab, privacy_tab,
      backup_tab, data_tab) = st.tabs(
         ["Student Registration", "Staff Registration", "Face Enrolment",
-         "Uniform Calibration", "Privacy", "Backup", "Sample Data"])
+         "Privacy", "Backup", "Sample Data"])
     with backup_tab:
         backup_settings()
     with student_tab:
@@ -348,8 +351,6 @@ def settings():
                  ["Lecturer", "Professor", "Office Staff", "Other"])
     with face_tab:
         enrol_faces()
-    with uniform_tab:
-        calibrate_uniform()
     with privacy_tab:
         privacy_settings()
     with data_tab:
@@ -444,26 +445,6 @@ def enrol_faces():
     if remove.button("Remove this person's face data"):
         clear_faces(person_type, person_id)
         st.success("Face data removed.")
-
-def calibrate_uniform():
-    st.write("Upload photos of the student uniform, taken where the entrance "
-             "camera is. Show the face and clothing, or use full-body photos "
-             "on a plain white background. This replaces the saved colours.")
-    files = st.file_uploader("Uniform photos", type=["jpg", "jpeg", "png"],
-                             accept_multiple_files=True, key="uniform_files")
-    if st.button("Calibrate uniform", disabled=not files):
-        photos = []
-        for file in files:
-            image = cv2.imdecode(np.frombuffer(file.getvalue(), np.uint8),
-                                 cv2.IMREAD_COLOR)
-            if image is not None:
-                photos.append((image, get_engine().analyse(image)))
-        used = uniform_check.calibrate(photos)
-        if used:
-            st.success(f"Calibrated from {used} of {len(files)} photo(s).")
-        else:
-            st.error("No usable photo. The old colours were kept.")
-
 
 def privacy_settings():
     st.write(f"Entry snapshots (verified, uncertain and unknown people) are "

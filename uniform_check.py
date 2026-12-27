@@ -12,6 +12,8 @@ import numpy as np
 
 CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "uniform_config.json")
+DATASET_DIR = os.path.join(os.path.dirname(CONFIG_FILE), "uniform_dataset")
+_dataset_profile = None
 CONF_VERIFIED = 0.70   # at or above this -> verified
 CONF_UNCLEAR = 0.40    # between the two -> unclear
 
@@ -24,8 +26,30 @@ UniformResult = namedtuple("UniformResult", "label confidence box")
 
 
 def load_profile():
+    """Colours from the photo dataset, else the saved colours."""
+    if _dataset_profile:
+        return _dataset_profile
     with open(CONFIG_FILE) as f:
         return json.load(f)["Student"]
+
+
+def use_dataset(analyse):
+    """Learn the uniform colours from the photos in uniform_dataset/.
+
+    analyse finds the faces in a picture. Returns the number of photos used;
+    with no usable photo the saved colours stay in use.
+    """
+    global _dataset_profile
+    photos = []
+    if os.path.isdir(DATASET_DIR):
+        for name in sorted(os.listdir(DATASET_DIR)):
+            if name.lower().endswith((".jpg", ".jpeg", ".png")):
+                image = cv2.imread(os.path.join(DATASET_DIR, name))
+                if image is not None:
+                    photos.append((image, analyse(image)))
+    profile, used = calibrate(photos)
+    _dataset_profile = profile
+    return used
 
 
 def _region(image, box, part):
@@ -153,7 +177,10 @@ def _colour_range(pixels):
 
 
 def calibrate(photos):
-    """photos: list of (bgr_image, faces). Returns the number of photos used."""
+    """photos: list of (bgr_image, faces).
+
+    Returns (colour profile or None, number of photos used).
+    """
     collected, used = {"upper": [], "lower": []}, 0
     for image, faces in photos:
         samples = _sample_pixels(image, faces)
@@ -161,10 +188,9 @@ def calibrate(photos):
         for part, pixels in samples.items():
             if len(pixels):
                 collected[part].append(pixels)
-    if not collected["upper"]:
-        return 0
+    # both are needed: the uniform is shirt AND trousers
+    if not collected["upper"] or not collected["lower"]:
+        return None, 0
     profile = {part: _colour_range(np.concatenate(found))
-               for part, found in collected.items() if found}
-    with open(CONFIG_FILE, "w") as f:
-        json.dump({"Student": profile}, f, indent=2)
-    return used
+               for part, found in collected.items()}
+    return profile, used

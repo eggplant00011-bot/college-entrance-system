@@ -5,14 +5,13 @@ import tempfile
 import zipfile
 
 import database
-import uniform_check
 
 TABLES = {"students", "staff", "visitors", "verification_records",
           "entry_records", "face_encodings"}
 
 
 def make_backup():
-    """A ZIP of the database, uniform colours and snapshots, as bytes."""
+    """A ZIP of the database and snapshots, as bytes."""
     output = io.BytesIO()
     with tempfile.TemporaryDirectory() as folder, \
             zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -22,8 +21,6 @@ def make_backup():
         source.close()
         target.close()
         archive.write(copy, "college.db")
-        if os.path.isfile(uniform_check.CONFIG_FILE):
-            archive.write(uniform_check.CONFIG_FILE, "uniform_config.json")
         if os.path.isdir(database.CAPTURE_DIR):
             for name in os.listdir(database.CAPTURE_DIR):
                 path = os.path.join(database.CAPTURE_DIR, name)
@@ -59,9 +56,6 @@ def restore_backup(data):
                     path = os.path.join(database.CAPTURE_DIR, name)
                     with open(path, "wb") as file:
                         file.write(archive.read(item))
-            if "uniform_config.json" in archive.namelist():
-                with open(uniform_check.CONFIG_FILE, "wb") as file:
-                    file.write(archive.read("uniform_config.json"))
     except (zipfile.BadZipFile, KeyError, sqlite3.DatabaseError):
         raise ValueError("The file is damaged or is not a backup.")
 

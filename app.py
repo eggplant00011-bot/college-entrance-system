@@ -111,8 +111,6 @@ else:
         if not auth.is_admin():
             st.button("Staff login", on_click=open_page, args=("Overview",))
     PAGES[st.session_state.page]()
-    if auth.is_admin():
-        st.button("Log out", on_click=auth.logout)
 
 # Drag to scroll (with a glide) and Esc to go back
 st.html("""
