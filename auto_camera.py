@@ -29,7 +29,6 @@ STRANGER_SAME_PERSON = 0.50  # two stranger faces this close are the same person
 SNAPSHOT_WIDTH = 1280        # saved snapshots are shrunk to this width
 SNAP_SECONDS = 0.25           # how often a photo is taken for scanning
 QUEUE_SIZE = 60              # photos waiting; the oldest is dropped first
-MOTION_FRACTION = 0.04       # this much change means someone is moving
 SURE_FACE_PIXELS = 48        # smaller faces are never accepted automatically
 
 Note = namedtuple("Note", "box label state uniform", defaults=(None,))
@@ -92,6 +91,7 @@ class Track:
         Track._counter += 1
         self.id = Track._counter
         self.box = box
+        self.person = None
         self.last_seen = now
         self.started = now
         self.results = []          # one fe.Result per analysed frame
@@ -136,11 +136,6 @@ class EntryAnalyser:
         self.last_flagged = {}     # person -> time of last uniform case
         self.last_review = {}      # person -> time of last uncertain case
         self.recent_strangers = []  # (encoding, time)
-        self.bodies = []           # uniforms seen without a face
-        self.last_body = -1e9
-        self.last_seen_person = -1e9
-        self.previous = None       # last photo, small and grey
-        self.motion = None         # [start, last moved, amount, photo, seen]
         self.zoom = True           # search enlarged sections too
 
     @property
@@ -152,13 +147,9 @@ class EntryAnalyser:
         now = now if now is not None else time.time()
         self._refresh_gallery(now)
         notes, used = [], set()
-        # two separate searches: one for uniforms, one for faces
-        shirts = (uniform_check.find_uniforms(frame)
-                  if self.check_uniform else [])
-        faces = self.engine.analyse(frame)
+        faces = self.engine.analyse(frame, deep=self.zoom)
         if not faces and self.zoom:      # slow search only when needed
             faces = self.engine.analyse_zoomed(frame)
-        self._watch_motion(frame, bool(faces or shirts), now)
         self.tracks = [t for t in self.tracks
                        if not (t.done and now - t.started >= RESCAN_SECONDS)]
 
@@ -174,16 +165,16 @@ class EntryAnalyser:
             used.add(track.id)
             track.box, track.last_seen = face.box, now
 
-            # the body is checked on every frame, for everyone in view
-            uniform = (uniform_check.check(frame, face.box)
-                       if self.check_uniform else None)
-            for shirt in shirts:
-                if uniform_check.belongs_to(shirt, face.box):
-                    uniform = uniform_check.UniformResult(
-                        "Uniform", 1.0, shirt)
-         
+            # step 1, the face scanner: who is this?
             if not track.done:
-                self._observe(track, face, frame, uniform)
+                self._observe(track, face, frame, None)
+            # step 2, the uniform scanner: only for recognised students
+            uniform = None
+            if self.check_uniform and self._is_student(track):
+                uniform = uniform_check.check(frame, face.box)
+                if not track.done:
+                    track.uniforms.append(uniform)
+            if not track.done:
                 self._decide(track, now)
             elif (track.state == "uniform" and uniform
                     and uniform.label == "Uniform"):
@@ -197,77 +188,7 @@ class EntryAnalyser:
                 self._close(track, now)
         self.tracks = [t for t in self.tracks
                        if now - t.last_seen < TRACK_TIMEOUT]
-        alone = [s for s in shirts
-                 if not any(uniform_check.belongs_to(s, f.box) for f in faces)]
-        notes += self._uniform_only(frame, alone, now)
         return notes
-
-    def _watch_motion(self, frame, seen, now):
-        """Keep photo proof of anyone who passes without being recognised."""
-        small = cv2.GaussianBlur(cv2.cvtColor(
-            cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY), (5, 5), 0)
-        previous, self.previous = self.previous, small
-        if seen:
-            self.last_seen_person = now
-        if previous is None:
-            return
-        amount = float((cv2.absdiff(small, previous) > 25).mean())
-        if amount >= MOTION_FRACTION:
-            if self.motion is None:
-                self.motion = [now, now, 0.0, None, False]
-            self.motion[1] = now
-            if amount > self.motion[2]:
-                self.motion[2], self.motion[3] = amount, frame.copy()
-        if self.motion is None:
-            return
-        self.motion[4] = self.motion[4] or seen
-        start, moved, _, photo, was_seen = self.motion
-        if now - moved < 2 and now - start < 10:
-            return                        # still passing
-        self.motion = None
-        if was_seen or now - self.last_seen_person < 30 or \
-                _open_reason("Movement, no face or uniform recognised"):
-            return                        # already handled by face or uniform
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(start))
-        height, width = photo.shape[:2]
-        path = self._save_body(photo, (0, 0, width - 1, height - 1), stamp)
-        database.add_entry(
-            "Unknown", f"MOVE-{stamp}", "Unidentified passer-by",
-            "Auto camera (review)", "Pending", face="Not seen",
-            reason="Movement, no face or uniform recognised", photo=path)
-
-    def _uniform_only(self, frame, shirts, now):
-        """A uniform with no face: after a few sightings, ask staff."""
-        notes = []
-        self.bodies = [b for b in self.bodies if now - b[2] < TRACK_TIMEOUT]
-        for shirt in shirts:
-            body = next((b for b in self.bodies
-                         if _overlap(shirt, b[0]) > 0.25), None)
-            if body is None:
-                body = [shirt, 0, now]          # box, sightings, last seen
-                self.bodies.append(body)
-            body[0], body[1], body[2] = shirt, body[1] + 1, now
-            notes.append(Note(shirt, "Uniform - face not seen", "far"))
-            if body[1] == 2 and \
-                    now - self.last_body >= 60 and \
-                    not _open_reason("Uniform seen, face not identified"):
-                self.last_body = now
-                stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
-                photo = self._save_body(frame, shirt, stamp)
-                database.add_entry(
-                    "Unknown", f"BODY-{stamp}", "Person in uniform",
-                    "Auto camera (review)", "Pending", face="Not seen",
-                    reason="Uniform seen, face not identified",
-                    uniform="Uniform", photo=photo)
-        return notes
-
-    def _save_body(self, frame, box, stamp):
-        os.makedirs(database.CAPTURE_DIR, exist_ok=True)
-        picture = frame.copy()
-        cv2.rectangle(picture, box[:2], box[2:], COLOURS["uncertain"], 3)
-        path = os.path.join(database.CAPTURE_DIR, f"{stamp}_body.jpg")
-        cv2.imwrite(path, picture, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        return path
 
     # ---- helpers ----
     def _refresh_gallery(self, now):
@@ -307,7 +228,14 @@ class EntryAnalyser:
                 track.best_frame = frame.copy()
                 track.best_box = face.box
 
+    def _is_student(self, track):
+        votes = Counter(r.person for r in track.results if r.status == "match")
+        person = track.person or (votes.most_common(1)[0][0] if votes else None)
+        return bool(person) and person[0] == "Student"
+
     def _close(self, track, now):
+        if len(track.results) < 2:
+            return              # a single glimpse is usually a false alarm
         votes = Counter(r.person for r in track.results if r.status == "match")
         if votes:
             self._verified(track, votes.most_common(1)[0][0], now)
@@ -482,12 +410,6 @@ def _logged_recently(person_id, now, seconds=300):
     return bool(database.run(
         "SELECT 1 FROM entry_records WHERE person_id = ? "
         "AND entry_time >= ? LIMIT 1", (person_id, since)))
-
-
-def _open_reason(reason):
-    return bool(database.run(
-        "SELECT 1 FROM verification_records WHERE reason = ? "
-        "AND review_status = 'Pending' LIMIT 1", (reason,)))
 
 
 def _same_open_stranger(encodings):
