@@ -34,7 +34,7 @@ The camera's TURN server settings go there too, under `[turn]`.
 ## Folders
 | Folder | Contents |
 |---|---|
-| `core/` | Login, database, backup |
-| `vision/` | Camera, face recognition, uniform check |
-| `views/` | App pages and visitor flow |
-| `uniform_dataset/` | Uniform photos |
+| `face/` | Face recognition and the entrance camera |
+| `uniform/` | Uniform detection, colours and photos |
+| `id_card/` | Identity card detection (future work) |
+| `misc/` | Login, database, backup and app pages |

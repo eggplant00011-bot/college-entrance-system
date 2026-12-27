@@ -7,10 +7,10 @@ if hasattr(time, "tzset"):
     time.tzset()
 import streamlit as st
 
-from core import auth
-from views import screens
-from views import visitor_pages
-from core.database import create_tables, purge_old_captures
+from misc import auth
+from misc import screens
+from misc import visitor_pages
+from misc.database import create_tables, purge_old_captures
 
 # Configure the webpage
 st.set_page_config(page_title="AI College Entrance System", layout="wide")
