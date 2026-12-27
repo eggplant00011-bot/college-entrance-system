@@ -8,6 +8,8 @@ import pandas as pd
 import streamlit as st
 from streamlit_webrtc import WebRtcMode, webrtc_streamer
 
+import auth
+import backup
 import uniform_check
 from auto_camera import CameraProcessor
 from database import (RETENTION_DAYS, add_entry, clear_faces, face_count,
@@ -131,11 +133,14 @@ def auto_camera_tab():
              "are logged automatically. Uncertain faces and strangers are "
              "photographed and sent to Manual Review. Keep this page open "
              "while the entrance is in use.")
-    strictness = st.slider(
-        "Match strictness (lower = stricter)", 0.35, 0.60, 0.50, 0.01,
-        help="A face closer than this to an enrolled person is a match. "
-             "Faces within 0.10 above it are 'uncertain' and go to staff.")
-    check_uniform = st.checkbox("Check student uniform", value=True)
+    admin = auth.is_admin()
+    strictness, check_uniform = 0.50, True
+    if admin:
+        strictness = st.slider(
+            "Match strictness (lower = stricter)", 0.35, 0.60, 0.50, 0.01,
+            help="A face closer than this to an enrolled person is a match. "
+                 "Faces within 0.10 above it are 'uncertain' and go to staff.")
+        check_uniform = st.checkbox("Check student uniform", value=True)
     engine = get_engine()
     camera = webrtc_streamer(
         key="entrance-camera", mode=WebRtcMode.SENDRECV,
@@ -154,7 +159,8 @@ def auto_camera_tab():
                        "treated as a stranger. Enrol people in Settings.")
         if camera.video_processor.error:
             st.error(f"Analysis problem: {camera.video_processor.error}")
-    auto_activity()
+    if admin:
+        auto_activity()
 
 
 # Screens 2 and 3
@@ -369,9 +375,11 @@ def entry_records():
 def settings():
     header("Settings", "Register people and manage sample data")
     (student_tab, staff_tab, face_tab, uniform_tab, privacy_tab,
-     data_tab) = st.tabs(
+     backup_tab, data_tab) = st.tabs(
         ["Student Registration", "Staff Registration", "Face Enrolment",
-         "Uniform Calibration", "Privacy", "Sample Data"])
+         "Uniform Calibration", "Privacy", "Backup", "Sample Data"])
+    with backup_tab:
+        backup_settings()
     with student_tab:
         register("students", "student_id", "Student ID", "year", "Year",
                  ["1st Year", "2nd Year", "3rd Year"])
@@ -393,6 +401,27 @@ def settings():
         if st.button("Remove sample data"):
             remove_sample_data()
             st.success("Sample data removed.")
+
+
+def backup_settings():
+    st.write("A reboot or redeploy can erase the app's data. Download a "
+             "backup after registering people, and restore it if the data "
+             "disappears.")
+    st.warning("The backup holds face data, personal details and snapshots. "
+               "Keep it private and never upload it to GitHub.")
+    if st.button("Prepare backup"):
+        st.download_button("Download backup", backup.make_backup(),
+                           f"campus_backup_{today()}.zip", "application/zip",
+                           on_click="ignore")
+    file = st.file_uploader("Restore from a backup", type=["zip"])
+    sure = st.checkbox("Replace all current data with this backup")
+    if st.button("Restore", disabled=not (file and sure)):
+        try:
+            backup.restore_backup(file.getvalue())
+        except ValueError as error:
+            st.error(str(error))
+        else:
+            st.success("Backup restored.")
 
 
 def register(table_name, key, key_label, extra, extra_label, options):

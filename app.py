@@ -7,6 +7,7 @@ if hasattr(time, "tzset"):
     time.tzset()
 import streamlit as st
 
+import auth
 import screens
 from database import create_tables, purge_old_captures
 
@@ -87,7 +88,7 @@ PAGES = {
 }
 
 if "page" not in st.session_state:
-    st.session_state.page = "Overview"
+    st.session_state.page = "Live Verification"
 
 
 def open_page(name):
@@ -101,7 +102,14 @@ with st.container(key="nav", horizontal=True, gap="small"):
         st.button(name, on_click=open_page, args=(name,),
                   type="primary" if st.session_state.page == name else "secondary")
 
-PAGES[st.session_state.page]()
+# Only the entrance screen and visitor form are open to everyone
+if st.session_state.page in auth.PUBLIC_PAGES or auth.is_admin():
+    PAGES[st.session_state.page]()
+else:
+    auth.login_form()
+
+if auth.is_admin():
+    st.button("Log out", on_click=auth.logout)
 
 # Drag to scroll (with a glide) and Esc to go back
 st.html("""
