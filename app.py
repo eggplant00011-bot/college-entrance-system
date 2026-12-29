@@ -3,7 +3,7 @@ import time
 
 # Use Indian Standard Time (UTC+5:30) for every timestamp, wherever it runs
 os.environ["TZ"] = "IST-5:30"
-if hasattr(time, "tzset"):
+if hasattr(time, "tzset"): 
     time.tzset()
 import streamlit as st
 
