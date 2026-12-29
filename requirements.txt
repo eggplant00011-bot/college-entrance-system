@@ -5,5 +5,5 @@ opencv-python-headless
 streamlit-webrtc
 dlib-bin
 face_recognition_models
-setuptools<81
+setuptools<81 
 
