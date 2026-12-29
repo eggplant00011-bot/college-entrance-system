@@ -1,7 +1,7 @@
 import hmac
 import time
 
-import streamlit as st
+import streamlit as st 
 
 # Pages anyone can open without the admin password
 PUBLIC_PAGES = ["Live Verification", "Visitors"]
