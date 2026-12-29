@@ -9,7 +9,7 @@ from misc.database import add_entry, connect_db, now, run, today
 
 
 def register_visitor(name, contact, host, purpose, visit, reference):
-    """Save a visitor and open a review case. Returns the visitor number."""
+    """Save a visitor and open a review case. Returns the visitor number.""" 
     connection = connect_db()
     with connection:
         visitor_id = connection.execute(
