@@ -1,4 +1,4 @@
-"""Face detection, encoding and matching (dlib).
+"""Face detection, encoding and matching (dlib). 
 
 Everything that touches the AI models lives here so the rest of the app
 only deals with plain results. Distances are dlib face-descriptor
